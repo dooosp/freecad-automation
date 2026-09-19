@@ -38,7 +38,9 @@ from manufacturing_vision_studio.images import ImageIngestor
 from manufacturing_vision_studio.model import DeterministicDifferenceModel, ModelConfig
 
 ActualOutcome = Literal["NORMAL", "ANOMALY", "ABSTAIN"]
-DEFAULT_SELECTION_PATH = PROJECT_ROOT / "configs" / "evaluation" / "e1-v2-candidate-selection.json"
+DEFAULT_SELECTION_PATH = (
+    PROJECT_ROOT / "configs" / "evaluation" / "e1-v2-candidate-selection.post-cad-v1.json"
+)
 
 
 @dataclass(frozen=True, slots=True)

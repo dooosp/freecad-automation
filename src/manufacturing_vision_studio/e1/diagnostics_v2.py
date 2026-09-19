@@ -424,8 +424,8 @@ def _rejection_reasons(record: CandidateEvaluationRecord) -> tuple[str, ...]:
     return tuple(reasons)
 
 
-def implementation_projection_paths() -> tuple[str, ...]:
-    """Return the hard-coded, sorted dependency closure for Task 4."""
+def _preserved_execution_audit_paths() -> tuple[str, ...]:
+    """Keep the historical Task 4 audit interpretation fixed at its original scope."""
 
     paths = (
         "configs/evaluation/e1-v1-history-integrity.json",
@@ -479,6 +479,24 @@ def implementation_projection_paths() -> tuple[str, ...]:
     return tuple(sorted(paths))
 
 
+def implementation_projection_paths() -> tuple[str, ...]:
+    """Bind the post-CAD v1 repository inputs separately from historical evidence."""
+
+    return tuple(sorted((
+        *_preserved_execution_audit_paths(),
+        "pyproject.toml",
+        "uv.lock",
+        "schemas/v1/freecad-export-adapter-manifest.schema.json",
+        "schemas/v1.1/analysis-result.schema.json",
+        "schemas/v1.1/evaluation-report.schema.json",
+        "schemas/v1.1/evidence-bundle-manifest.schema.json",
+        "src/manufacturing_vision_studio/__init__.py",
+        "src/manufacturing_vision_studio/e1/__init__.py",
+        "src/manufacturing_vision_studio/cad_binding.py",
+        "src/manufacturing_vision_studio/adapters.py",
+    )))
+
+
 def projection_digest(entries: Sequence[tuple[str, str]]) -> str:
     payload = "\n".join(f"{path}\0{digest}" for path, digest in entries).encode()
     return hashlib.sha256(payload).hexdigest()
@@ -510,7 +528,14 @@ def verify_dependency_guard(
     from manufacturing_vision_studio.e1.protocol_v2 import PROJECT_ROOT
 
     for path in expected_paths:
-        if path in supplied and sha256_bytes((PROJECT_ROOT / path).read_bytes()) != supplied[path]:
+        if path not in supplied:
+            continue
+        try:
+            current_digest = sha256_bytes((PROJECT_ROOT / path).read_bytes())
+        except OSError:
+            mismatched.append(path)
+            continue
+        if current_digest != supplied[path]:
             mismatched.append(path)
     passed = not missing and not extra and duplicate_count == 0 and not mismatched
     return {
@@ -667,7 +692,7 @@ def repair_candidate_selection_from_preserved_run(
         for item in preserved_selection["implementation_projection"]
     )
     supplied_paths = {path for path, _digest in original_entries}
-    required_paths = set(implementation_projection_paths())
+    required_paths = set(_preserved_execution_audit_paths())
     execution_guard = {
         "passed": False,
         "reason": "INCOMPLETE_DEPENDENCY_CLOSURE",
@@ -1744,7 +1769,7 @@ def _validate_selection_audit_bindings(
         raise ValueError("original execution projection digest changed")
     execution_guard = _object_value(evidence, "execution_dependency_guard")
     supplied_paths = {path for path, _digest in original_entries}
-    required_paths = set(implementation_projection_paths())
+    required_paths = set(_preserved_execution_audit_paths())
     if (
         execution_guard.get("passed") is not False
         or execution_guard.get("reason") != "INCOMPLETE_DEPENDENCY_CLOSURE"
@@ -1830,7 +1855,7 @@ def _verify_selection_audit_evidence(
 
     execution_guard = _object_value(evidence, "execution_dependency_guard")
     supplied_paths = {path for path, _digest in original_entries}
-    required_paths = set(implementation_projection_paths())
+    required_paths = set(_preserved_execution_audit_paths())
     expected_missing = sorted(required_paths - supplied_paths)
     if (
         execution_guard.get("passed") is not False

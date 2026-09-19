@@ -28,6 +28,7 @@ from manufacturing_vision_studio.e1.diagnostics_v2 import (
 from manufacturing_vision_studio.e1.domain import CadRevision, ViewId
 from manufacturing_vision_studio.e1.domain_v2 import EvaluationScope
 from manufacturing_vision_studio.e1.generator_v2 import E1V2Generator
+from manufacturing_vision_studio.e1.policy_v2 import DEFAULT_SELECTION_PATH
 from manufacturing_vision_studio.e1.protocol_v2 import load_e1_v2_protocol
 
 
@@ -245,7 +246,7 @@ def test_baseline_audit_rejects_path_overrides(monkeypatch, variable) -> None:
 def test_explicit_baseline_verification_requires_the_complete_exact_report(mutation) -> None:
     import manufacturing_vision_studio.e1.diagnostics_v2 as diagnostics
 
-    document = json.loads(Path("configs/evaluation/e1-v2-candidate-selection.json").read_text())
+    document = json.loads(DEFAULT_SELECTION_PATH.read_text())
     baseline = copy.deepcopy(document["audit_evidence"]["current_audits"]["baseline"])
     if mutation == "reimport_rate":
         baseline["bundle_verify_reimport_rate"] = 0.0
@@ -271,7 +272,7 @@ def test_explicit_baseline_verification_enforces_environment_boundary(
 ) -> None:
     import manufacturing_vision_studio.e1.diagnostics_v2 as diagnostics
 
-    document = json.loads(Path("configs/evaluation/e1-v2-candidate-selection.json").read_text())
+    document = json.loads(DEFAULT_SELECTION_PATH.read_text())
     baseline = document["audit_evidence"]["current_audits"]["baseline"]
     monkeypatch.setenv(variable, "/tmp/untrusted-audit-override")
     with pytest.raises(ValueError, match="rejects environment overrides"):
@@ -286,7 +287,7 @@ def test_explicit_verifier_rejects_rehashed_baseline_tampering(
     tmp_path: Path,
     mutation: str,
 ) -> None:
-    document = json.loads(Path("configs/evaluation/e1-v2-candidate-selection.json").read_text())
+    document = json.loads(DEFAULT_SELECTION_PATH.read_text())
     baseline = document["audit_evidence"]["current_audits"]["baseline"]
     if mutation == "reimport_rate":
         baseline["bundle_verify_reimport_rate"] = 0.0
@@ -311,7 +312,7 @@ def test_pure_load_ignores_but_explicit_verifier_rejects_baseline_path_overrides
     monkeypatch: pytest.MonkeyPatch,
     variable: str,
 ) -> None:
-    path = "configs/evaluation/e1-v2-candidate-selection.json"
+    path = DEFAULT_SELECTION_PATH
     monkeypatch.setenv(variable, "/tmp/untrusted-audit-override")
     assert load_candidate_selection(path).audit_verification_status == "UNVERIFIED"
     with pytest.raises(ValueError, match="rejects environment overrides"):
@@ -325,15 +326,16 @@ def test_explicit_replay_verification_reconstructs_every_geometry_field(mutation
     protocol = load_e1_v2_protocol()
     plan = build_scale_diagnostic_matrix(protocol)[0]
     inference, _truth, _truth_bytes = diagnostics._render_diagnostic(plan, protocol)
-    artifact = json.loads(Path("data/e1-v2-development/candidate-a.json").read_text())
-    trace = artifact["diagnostics"][0]["inference_trace"]
-    selection = json.loads(
-        Path("configs/evaluation/e1-v2-candidate-selection.json").read_text()
+    selection = load_candidate_selection(DEFAULT_SELECTION_PATH).as_record()
+    evidence = selection["audit_evidence"]
+    provenance = evidence["provenance"]
+    artifact = diagnostics._decode_embedded_candidate_artifact(
+        provenance["embedded_candidate_artifacts"]["A"],
+        expected_sha256=provenance["candidate_artifact_sha256"]["A"],
     )
+    trace = artifact["diagnostics"][0]["inference_trace"]
     recorded = copy.deepcopy(
-        selection["audit_evidence"]["candidate_evidence"]["A"][
-            "diagnostic_geometry"
-        ][0]
+        evidence["candidate_evidence"]["A"]["diagnostic_geometry"][0]
     )
     if mutation == "compensating_components":
         objective = recorded["replayed_objective_before"]
@@ -359,7 +361,7 @@ def test_explicit_verifier_rejects_rehashed_replay_tampering(
     tmp_path: Path,
     mutation: str,
 ) -> None:
-    document = json.loads(Path("configs/evaluation/e1-v2-candidate-selection.json").read_text())
+    document = json.loads(DEFAULT_SELECTION_PATH.read_text())
     recorded = document["audit_evidence"]["candidate_evidence"]["A"][
         "diagnostic_geometry"
     ][0]
@@ -511,7 +513,7 @@ def test_explicit_verification_has_no_forgeable_persistent_status(
     )
     before = unverified.as_record()
     result = diagnostics.verify_candidate_selection_audit(
-        "configs/evaluation/e1-v2-candidate-selection.json"
+        DEFAULT_SELECTION_PATH
     )
 
     assert result is None
@@ -523,7 +525,7 @@ def test_explicit_verification_has_no_forgeable_persistent_status(
 
 
 def test_explicit_verification_preserves_selection_bytes_and_marks_runtime_verified() -> None:
-    path = "configs/evaluation/e1-v2-candidate-selection.json"
+    path = DEFAULT_SELECTION_PATH
     loaded = load_candidate_selection(path)
     assert loaded.audit_evidence_status == "UNVERIFIED"
     assert loaded.audit_verification_status == "UNVERIFIED"
@@ -593,7 +595,7 @@ def test_explicit_verification_preserves_selection_bytes_and_marks_runtime_verif
 
 def test_selection_loader_recomputes_hash_projection_and_semantics(tmp_path) -> None:
     checked = load_candidate_selection(
-        "configs/evaluation/e1-v2-candidate-selection.json"
+        DEFAULT_SELECTION_PATH
     )
     path = tmp_path / "selection.json"
     write_candidate_selection(path, checked)
@@ -623,7 +625,7 @@ def test_selection_loader_is_runtime_pure_and_marks_audit_unverified(
     monkeypatch.setattr(diagnostics, "_validate_comparison_input_evidence", unexpected_audit)
     monkeypatch.setattr(diagnostics.E1V2Generator, "plan_cases", unexpected_audit)
 
-    record = load_candidate_selection("configs/evaluation/e1-v2-candidate-selection.json")
+    record = load_candidate_selection(DEFAULT_SELECTION_PATH)
     assert record.audit_verification_status == "UNVERIFIED"
 
 
@@ -680,7 +682,7 @@ def test_selection_loader_rejects_runtime_independent_semantic_tampering(tmp_pat
     import json
 
     path = tmp_path / "selection.json"
-    document = json.loads(Path("configs/evaluation/e1-v2-candidate-selection.json").read_text())
+    document = json.loads(DEFAULT_SELECTION_PATH.read_text())
     document["selected_candidate_id"] = "B"
     selfless = {key: value for key, value in document.items() if key != "record_sha256"}
     document["record_sha256"] = canonical_json_hash(selfless)
@@ -692,7 +694,7 @@ def test_selection_loader_rejects_runtime_independent_semantic_tampering(tmp_pat
 def test_selection_loader_rejects_embedded_artifact_tampering(tmp_path) -> None:
     import json
 
-    document = json.loads(Path("configs/evaluation/e1-v2-candidate-selection.json").read_text())
+    document = json.loads(DEFAULT_SELECTION_PATH.read_text())
     envelope = document["audit_evidence"]["provenance"]["embedded_candidate_artifacts"]["A"]
     payload = envelope["payload_base64"]
     envelope["payload_base64"] = ("A" if payload[0] != "A" else "B") + payload[1:]
@@ -707,7 +709,7 @@ def test_selection_loader_rejects_embedded_artifact_tampering(tmp_path) -> None:
 def test_selection_loader_recomputes_operation_count_evidence(tmp_path) -> None:
     import json
 
-    document = json.loads(Path("configs/evaluation/e1-v2-candidate-selection.json").read_text())
+    document = json.loads(DEFAULT_SELECTION_PATH.read_text())
     counts = document["audit_evidence"]["candidate_evidence"]["A"]["operation_counts"]
     counts["total_candidate_pixels_evaluated"] += 1
     selfless = {key: value for key, value in document.items() if key != "record_sha256"}
@@ -721,7 +723,7 @@ def test_selection_loader_recomputes_operation_count_evidence(tmp_path) -> None:
 def test_selection_loader_recomputes_current_trust_audit(tmp_path) -> None:
     import json
 
-    document = json.loads(Path("configs/evaluation/e1-v2-candidate-selection.json").read_text())
+    document = json.loads(DEFAULT_SELECTION_PATH.read_text())
     trust = document["audit_evidence"]["current_audits"]["trust"]
     trust["results"][0]["actual_error_code"] = "FAKE_CODE"
     selfless = {key: value for key, value in document.items() if key != "record_sha256"}
@@ -736,7 +738,7 @@ def test_selection_loader_recomputes_current_trust_audit(tmp_path) -> None:
 def test_selection_loader_recomputes_current_history_audit(tmp_path) -> None:
     import json
 
-    document = json.loads(Path("configs/evaluation/e1-v2-candidate-selection.json").read_text())
+    document = json.loads(DEFAULT_SELECTION_PATH.read_text())
     history = document["audit_evidence"]["current_audits"]["history"]
     history["artifact_count"] += 1
     selfless = {key: value for key, value in document.items() if key != "record_sha256"}
