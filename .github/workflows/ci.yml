@@ -40,6 +40,32 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+          fetch-depth: 0
+      - name: Check required E1 audit history
+        run: |
+          set -euo pipefail
+          if [ "$(git rev-parse --is-shallow-repository)" != "false" ]; then
+            echo "::error::E1 audit requires full Git history; checkout is shallow." >&2
+            exit 1
+          fi
+
+          # Pins from diagnostics_v2.py and e1-v1-history-integrity.json.
+          while read -r revision expected; do
+            if ! actual="$(git rev-parse --verify "${revision}" 2>/dev/null)"; then
+              echo "::error::Required E1 audit Git object is unavailable: ${revision}" >&2
+              exit 1
+            fi
+            if [ "${actual}" != "${expected}" ]; then
+              echo "::error::E1 audit Git identity mismatch: ${revision}; expected ${expected}, got ${actual}" >&2
+              exit 1
+            fi
+          done <<'E1_HISTORY'
+          8d636717a1b04267933b214a3121acfb93182e46^{commit} 8d636717a1b04267933b214a3121acfb93182e46
+          refs/tags/v0.1.0^{tag} 67bd8af8d6bfdbcb5ff2654fd37b797dc7c75f3d
+          refs/tags/v0.1.0^{commit} cf7b9ac37d0533f656068199d3275410cf8cc2f8
+          2f87b885b29c12468effea927279d27424eaa340^{commit} 2f87b885b29c12468effea927279d27424eaa340
+          E1_HISTORY
+          echo "Required E1 audit history verified."
       - name: Set up Python
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
@@ -265,6 +291,32 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+          fetch-depth: 0
+      - name: Check required E1 audit history
+        run: |
+          set -euo pipefail
+          if [ "$(git rev-parse --is-shallow-repository)" != "false" ]; then
+            echo "::error::E1 audit requires full Git history; checkout is shallow." >&2
+            exit 1
+          fi
+
+          # Pins from diagnostics_v2.py and e1-v1-history-integrity.json.
+          while read -r revision expected; do
+            if ! actual="$(git rev-parse --verify "${revision}" 2>/dev/null)"; then
+              echo "::error::Required E1 audit Git object is unavailable: ${revision}" >&2
+              exit 1
+            fi
+            if [ "${actual}" != "${expected}" ]; then
+              echo "::error::E1 audit Git identity mismatch: ${revision}; expected ${expected}, got ${actual}" >&2
+              exit 1
+            fi
+          done <<'E1_HISTORY'
+          8d636717a1b04267933b214a3121acfb93182e46^{commit} 8d636717a1b04267933b214a3121acfb93182e46
+          refs/tags/v0.1.0^{tag} 67bd8af8d6bfdbcb5ff2654fd37b797dc7c75f3d
+          refs/tags/v0.1.0^{commit} cf7b9ac37d0533f656068199d3275410cf8cc2f8
+          2f87b885b29c12468effea927279d27424eaa340^{commit} 2f87b885b29c12468effea927279d27424eaa340
+          E1_HISTORY
+          echo "Required E1 audit history verified."
       - name: Set up Python
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
