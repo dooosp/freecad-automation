@@ -74,6 +74,33 @@ jobs:
         run: |
           python -m pip install --disable-pip-version-check "uv==${UV_VERSION}"
           uv sync --all-groups --locked
+      - name: Set up Node.js for sealed validation lookup
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Prepare reviewed validation tools
+        run: |
+          set -euo pipefail
+          reviewed_bin="$(python -c 'import os, pwd; print(pwd.getpwuid(os.getuid()).pw_dir + "/.local/bin")')"
+          mkdir -p "${reviewed_bin}"
+          # Stage action-provided tools without expanding production lookup roots.
+          for tool in uv npm node; do
+            tool_path="$(command -v "${tool}")"
+            if [[ "${tool_path}" != /* || ! -f "${tool_path}" || ! -x "${tool_path}" ]]; then
+              echo "::error::Unusable validation tool: ${tool_path}" >&2
+              exit 1
+            fi
+            if [ "${tool_path}" != "${reviewed_bin}/${tool}" ]; then
+              test ! -e "${reviewed_bin}/${tool}"
+              test ! -L "${reviewed_bin}/${tool}"
+              ln -s "${tool_path}" "${reviewed_bin}/${tool}"
+            fi
+            printf '%s -> %s\n' "${reviewed_bin}/${tool}" "${tool_path}"
+          done
+          export PATH="${reviewed_bin}:/usr/bin:/bin:/usr/sbin:/sbin"
+          uv --version
+          node --version
+          npm --version
       - name: Lint
         run: uv run ruff check .
       - name: Typecheck
@@ -331,6 +358,29 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - name: Install uv
         run: python -m pip install --disable-pip-version-check "uv==${UV_VERSION}"
+      - name: Prepare reviewed validation tools
+        run: |
+          set -euo pipefail
+          reviewed_bin="$(python -c 'import os, pwd; print(pwd.getpwuid(os.getuid()).pw_dir + "/.local/bin")')"
+          mkdir -p "${reviewed_bin}"
+          # Stage action-provided tools without expanding production lookup roots.
+          for tool in uv npm node; do
+            tool_path="$(command -v "${tool}")"
+            if [[ "${tool_path}" != /* || ! -f "${tool_path}" || ! -x "${tool_path}" ]]; then
+              echo "::error::Unusable validation tool: ${tool_path}" >&2
+              exit 1
+            fi
+            if [ "${tool_path}" != "${reviewed_bin}/${tool}" ]; then
+              test ! -e "${reviewed_bin}/${tool}"
+              test ! -L "${reviewed_bin}/${tool}"
+              ln -s "${tool_path}" "${reviewed_bin}/${tool}"
+            fi
+            printf '%s -> %s\n' "${reviewed_bin}/${tool}" "${tool_path}"
+          done
+          export PATH="${reviewed_bin}:/usr/bin:/bin:/usr/sbin:/sbin"
+          uv --version
+          node --version
+          npm --version
       - name: Prove clean-checkout setup
         run: make setup
       - name: Prove clean-checkout validation

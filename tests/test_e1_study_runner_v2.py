@@ -942,7 +942,7 @@ def test_production_validation_resolution_ignores_ambient_path_and_home(
     assert not protocol.artifact_root.exists()
 
 
-def test_reviewed_production_lookup_finds_real_checkout_tools() -> None:
+def test_reviewed_production_lookup_finds_real_checkout_tools(tmp_path: Path) -> None:
     uv_path = runner_module._validated_lookup_path(
         runner_module._default_executable_resolver(
             "uv",
@@ -957,20 +957,35 @@ def test_reviewed_production_lookup_finds_real_checkout_tools() -> None:
         ),
         expected_name="npm",
     )
-    runner = _runner(_ACCOUNT_HOME)
+    runner = StudyRunner(
+        load_study_protocol_v2(),
+        repo_root=tmp_path,
+        home_directory=tmp_path,
+        temp_directory=tmp_path,
+    )
     environment = runner._validation_environment(uv_path, npm_path)
     node_path = runner_module._validated_lookup_path(
         runner_module._default_executable_resolver("node", environment["PATH"]),
         expected_name="node",
     )
 
-    assert uv_path == _ACCOUNT_HOME / ".local/bin/uv"
-    assert npm_path == Path("/opt/homebrew/bin/npm")
-    assert node_path == Path("/opt/homebrew/bin/node")
-    assert environment["PATH"] == (
-        f"{_ACCOUNT_HOME.as_posix()}/.local/bin:/opt/homebrew/bin:"
-        "/usr/bin:/bin:/usr/sbin:/sbin"
-    )
+    reviewed_roots = set(_REVIEWED_PRODUCTION_LOOKUP_PATH.split(":"))
+    sealed_roots = environment["PATH"].split(":")
+    assert set(sealed_roots) <= reviewed_roots
+    assert sealed_roots[-4:] == ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]
+    for tool in (uv_path, npm_path, node_path):
+        assert tool.parent.as_posix() in sealed_roots
+        # Exercise npm's node lookup as well as the selected executable itself.
+        completed = subprocess.run(
+            (tool.as_posix(), "--version"),
+            cwd=tmp_path,
+            env=dict(environment),
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        assert completed.stdout.strip()
 
 
 @pytest.mark.parametrize("tool_state", ("missing", "unusable"))
