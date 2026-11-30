@@ -1,0 +1,6 @@
+Part Number,Rev,Batch,Specimen,Feature ID,Reading,Reading Unit,Disposition
+PCB-MOUNT-PLATE-A,A,DEMO-1,S1,cd-01,8.00,mm,pass
+PCB-MOUNT-PLATE-A,A,DEMO-1,S2,cd-01,8.12,mm,pass
+PCB-MOUNT-PLATE-A,A,DEMO-1,S1,cd-02,42.00,mm,fail
+PCB-MOUNT-PLATE-A,A,DEMO-1,S2,cd-02,42.10,mm,pass
+PCB-MOUNT-PLATE-A,A,DEMO-1,S3,cd-02,N/A,mm,pass
