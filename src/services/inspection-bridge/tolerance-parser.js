@@ -3,6 +3,12 @@ import { readFileSync } from 'node:fs';
 
 const tableBytes = readFileSync(new URL('../../../scripts/standards/ks_tables.json', import.meta.url));
 const table = JSON.parse(tableBytes);
+const verifiedBytes = readFileSync(new URL('./verified-fit-scope.json', import.meta.url));
+const verified = JSON.parse(verifiedBytes);
+const directFits = new Set(verified.verified_bundled_classes);
+export const fitVerificationReceipt = Object.freeze({
+  sha256: createHash('sha256').update(verifiedBytes).digest('hex'), size_bytes: verifiedBytes.length,
+});
 export const fitTableReceipt = Object.freeze({
   sha256: createHash('sha256').update(tableBytes).digest('hex'), size_bytes: tableBytes.length,
 });
@@ -74,17 +80,26 @@ function fitDeviations(nominal, match) {
   const role = (prefix || suffix)?.toLowerCase();
   if (prefix && suffix && prefix.toLowerCase() !== suffix.toLowerCase()) return { reason: 'ambiguous_fit' };
   const fits = second ? [first, second] : [first];
-  const candidates = fits.filter((entry) => !role || (entry[0] === entry[0].toUpperCase() ? 'hole' : 'shaft') === role);
-  if (candidates.length !== 1) return { reason: 'ambiguous_fit' };
-  const [, letter, grade] = candidates[0].match(/^([a-z])(\d+)$/i);
-  const index = table.diameter_ranges.findIndex(([low, high]) =>
-    compare(nominal, parseDecimal(low)) >= 0n && compare(nominal, parseDecimal(high)) <= 0n);
-  if (index < 0) return { reason: 'fit_diameter_outside_table' };
-  const hole = letter === letter.toUpperCase();
+  const kind = code => code[0] === code[0].toUpperCase() ? 'hole' : 'shaft';
+  if (second && (!role || kind(first) === kind(second))) return { reason: 'ambiguous_fit' };
+  if (!fits.every(code => directFits.has(code) || Object.hasOwn(verified.verified_hole_upper_um_in_band_order, code))) {
+    return { reason: 'unsupported_fit' };
+  }
+  const selected = fits.find(code => !role || role === kind(code));
+  if (!selected) return { reason: 'ambiguous_fit' };
+  const [, letter, grade] = selected.match(/^([a-z])(\d+)$/i);
+  const [minimum, maximum] = verified.nominal_mm;
+  if (compare(nominal, parseDecimal(minimum)) < 0n || compare(nominal, parseDecimal(maximum)) > 0n) {
+    return { reason: 'fit_diameter_outside_table' };
+  }
+  const index = verified.band_upper_mm.findIndex(high => compare(nominal, parseDecimal(high)) <= 0n);
+  const hole = kind(selected) === 'hole';
   const row = (hole ? table.hole_fits : table.shaft_fits)[letter];
-  const deviation = row?.[grade]?.[index], width = table.it_grades[grade]?.[index];
+  const verifiedUpper = verified.verified_hole_upper_um_in_band_order[selected]?.[index];
+  const deviation = verifiedUpper ?? row?.[grade]?.[index];
+  const width = table.it_grades[grade]?.[index];
   if (!Number.isInteger(deviation) || !Number.isInteger(width)) return { reason: 'unsupported_fit' };
-  const upperGiven = hole ? ['K', 'N', 'P'].includes(letter) : row._type === 'upper';
+  const upperGiven = verifiedUpper !== undefined || (!hole && row._type === 'upper');
   const lower = upperGiven ? deviation - width : deviation;
   return [normalized(BigInt(lower), 3), normalized(BigInt(lower + width), 3)];
 }

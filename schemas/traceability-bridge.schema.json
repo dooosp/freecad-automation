@@ -3,7 +3,7 @@
   "title": "Drawing inspection specification bridge",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema_version", "artifact_type", "part", "revision", "requirements_file", "requirements_sha256", "inputs", "characteristics", "unresolved_dimensions"],
+  "required": ["schema_version", "artifact_type", "part", "revision", "requirements_file", "requirements_sha256", "inputs", "binding_provenance", "characteristics", "unresolved_dimensions"],
   "properties": {
     "schema_version": { "const": 1 },
     "artifact_type": { "const": "inspection_specification_bridge" },
@@ -15,6 +15,14 @@
       "type": "object",
       "required": ["config", "drawing_intent", "feature_catalog", "traceability", "svg"],
       "additionalProperties": { "$ref": "#/$defs/receipt" }
+    },
+    "binding_provenance": {
+      "type": "object", "additionalProperties": false, "required": ["status", "reason"],
+      "oneOf": [
+        { "properties": { "status": { "const": "verified" }, "reason": { "const": "connected_draw_receipts" } } },
+        { "properties": { "status": { "const": "unverified" }, "reason": { "enum": ["config_bound_draw_manifest_missing", "dimension_map_missing", "geometry_receipts_missing", "shared_effective_config_receipt_missing", "shared_draw_execution_unverified"] } } }
+      ],
+      "properties": { "status": { "type": "string" }, "reason": { "type": "string" } }
     },
     "characteristics": {
       "type": "array", "minItems": 1,
@@ -45,6 +53,9 @@
       }
     }
   },
+  "if": { "type": "object", "properties": { "binding_provenance": { "type": "object", "properties": { "status": { "const": "unverified" } } } } },
+  "then": { "type": "object", "properties": { "characteristics": { "type": "array", "items": { "type": "object", "properties": { "binding": { "type": "null" } } } } } },
+  "else": { "type": "object", "properties": { "inputs": { "type": "object", "required": ["output_manifest", "dimension_map"], "properties": { "output_manifest": { "$ref": "#/$defs/receipt" }, "dimension_map": { "$ref": "#/$defs/receipt" } } } } },
   "$defs": {
     "text": { "type": "string", "minLength": 1 },
     "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },

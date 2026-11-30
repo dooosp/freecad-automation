@@ -50,6 +50,7 @@ const types = {
   traceability: [['draw.traceability', 'drawing.traceability-json'], ['draw.traceability']],
   dimension_map: [['draw.dimension-map', 'drawing.dimension-map-json'], ['draw.dimension-map']],
   authored_config: [['drawing.authored-config-json'], []],
+  effective_config: [['drawing.effective-config-json'], ['config.effective']],
 };
 
 function validateProducer(snapshot) {
@@ -84,11 +85,42 @@ function verifyProducer(producer, inputs) {
   }
   const required = producer.artifact ? ['svg', 'traceability'] : ['svg', 'drawing_intent', 'feature_catalog'];
   if (producer.artifact && inputs.dimension_map) required.push('dimension_map');
-  if (!producer.artifact && producer.manifest.effective_input) required.push('authored_config');
+  if (!producer.artifact && producer.manifest.effective_input) required.push('authored_config', 'effective_config');
   for (const name of Object.keys(types)) {
     const record = recordFor(producer, name);
     if (record) verifyRecord(record, inputs[name], name);
     else if (required.includes(name)) throw new Error('Drawing producer did not record ' + name + '.');
+  }
+}
+
+function bindingProvenance(producers, inputs) {
+  const unavailable = reason => ({ status: 'unverified', reason });
+  const complete = { status: 'verified', reason: 'connected_draw_receipts' };
+  const output = producers.find(p => !p.artifact);
+  if (!output) return unavailable('config_bound_draw_manifest_missing');
+  if (!inputs.dimension_map) return unavailable('dimension_map_missing');
+  // verifyProducer already compared each typed record to the captured file's digest and length.
+  if (recordFor(output, 'traceability') && recordFor(output, 'dimension_map')) return complete;
+  const artifacts = producers.find(p => p.artifact);
+  if (!artifacts) return unavailable('geometry_receipts_missing');
+  if (!recordFor(output, 'effective_config') || !recordFor(artifacts, 'effective_config')) {
+    return unavailable('shared_effective_config_receipt_missing');
+  }
+  // Both manifests have checked the same effective model, revision and SVG. Require the artifact
+  // manifest's publication to fall inside this draw as well: repeated runs can export identical bytes.
+  const start = Date.parse(output.manifest.timings?.started_at);
+  const finish = Date.parse(output.manifest.timings?.finished_at);
+  const published = Date.parse(artifacts.manifest.timestamps?.finished_at);
+  if (![start, finish, published].every(Number.isFinite) || published < start || published > finish) {
+    return unavailable('shared_draw_execution_unverified');
+  }
+  return complete;
+}
+
+function checkSpecificationIdentity(snapshot, config, label) {
+  if (snapshot.name !== config.name || snapshot.product?.revision !== config.product?.revision
+      || !isDeepStrictEqual(snapshot.quality?.critical_dimensions, config.quality?.critical_dimensions)) {
+    throw new Error('Drawing ' + label + ' specification differs from the supplied config revision or critical dimensions.');
   }
 }
 
@@ -177,18 +209,28 @@ export async function readDrawingInputs({ configPath, drawingIntentPath, feature
   inputs.dimension_map = await located('dimension_map', '_dimension_map.json');
   const author = producers.find(p => recordFor(p, 'authored_config'));
   if (author) inputs.authored_config = await located('authored_config', '_authored_config.json');
-  for (const producer of producers) verifyProducer(producer, inputs);
-
-  const authored = inputs.authored_config ? json(inputs.authored_config) : config;
-  if (authored.name !== config.name || authored.product?.revision !== config.product?.revision
-      || !isDeepStrictEqual(authored.quality?.critical_dimensions, config.quality?.critical_dimensions)) {
-    throw new Error('Drawing authored specification differs from the supplied config revision or critical dimensions.');
+  if (producers.some(p => recordFor(p, 'effective_config'))) {
+    inputs.effective_config = await located('effective_config', '_effective_config.json');
   }
-  if (authored.drawing_intent && !isDeepStrictEqual(authored.drawing_intent, intent)) {
+  for (const producer of producers) verifyProducer(producer, inputs);
+  const provenance = bindingProvenance(producers, inputs);
+
+  const recordedAuthor = inputs.authored_config ? json(inputs.authored_config) : null;
+  if (recordedAuthor) checkSpecificationIdentity(recordedAuthor, config, 'authored');
+  const effective = inputs.effective_config ? json(inputs.effective_config) : null;
+  if (effective && provenance.status === 'verified') {
+    checkSpecificationIdentity(effective, config, 'effective');
+    if (recordedAuthor && (recordedAuthor.drawing?.meta?.drawing_no !== effective.drawing?.meta?.drawing_no
+        || recordedAuthor.drawing?.units !== effective.drawing?.units)) {
+      throw new Error('Drawing authored and effective drawing identity or units disagree.');
+    }
+  }
+  const authored = provenance.status === 'verified' ? recordedAuthor || config : config;
+  if (provenance.status === 'verified' && authored.drawing_intent && !isDeepStrictEqual(authored.drawing_intent, intent)) {
     throw new Error('Drawing intent differs from the supplied drawing configuration.');
   }
   const svg = decode(inputs.svg.bytes);
-  return { config, authored, trace, catalog, intent, svg,
+  return { config, authored, trace, catalog, intent, svg, provenance,
     dimensionMap: inputs.dimension_map ? json(inputs.dimension_map) : null,
     inputs: Object.fromEntries(Object.entries(inputs).filter(([,v]) => v)),
     ...readNominalsAndLabels(inputs.config, svg) };

@@ -1,0 +1,46 @@
+{
+  "basis": "Published limit deviations for ISO 286-2 / JIS B 0401-2 in micrometres; only these class and diameter combinations were verified for inspection export. Ranges are upper-inclusive.",
+  "nominal_mm": [1, 500],
+  "band_upper_mm": [3, 6, 10, 18, 30, 50, 80, 120, 180, 250, 315, 400, 500],
+  "sources": [
+    "https://uk.misumi-ec.com/en/techblog/product-info/advantages-of-precise-linear-motions-everything-you-need-to-know-about-linear-shafts/",
+    "https://jp.meviy.misumi-ec.com/info/ja/howto/56182/",
+    "https://www.schaeffler.com/remotemedien/media/_shared_media/08_media_library/01_publications/schaeffler_2/catalogue_1/downloads_6/hg_1_de_en.pdf"
+  ],
+  "verified_bundled_classes": [
+    "F7",
+    "F8",
+    "G6",
+    "G7",
+    "H10",
+    "H6",
+    "H7",
+    "H8",
+    "H9",
+    "d9",
+    "e7",
+    "e8",
+    "f6",
+    "f7",
+    "g5",
+    "g6",
+    "h5",
+    "h6",
+    "h7",
+    "h9",
+    "k5",
+    "k6",
+    "m5",
+    "m6",
+    "n6",
+    "p6"
+  ],
+  "verified_hole_upper_um_in_band_order": {
+    "K6": [0, 2, 2, 2, 2, 3, 4, 4, 4, 5, 5, 7, 8],
+    "K7": [0, 3, 5, 6, 6, 7, 9, 10, 12, 13, 16, 17, 18],
+    "N6": [-4, -5, -7, -9, -11, -12, -14, -16, -20, -22, -25, -26, -27],
+    "N7": [-4, -4, -4, -5, -7, -8, -9, -10, -12, -14, -14, -16, -17],
+    "P6": [-6, -9, -12, -15, -18, -21, -26, -30, -36, -41, -47, -51, -55],
+    "P7": [-6, -8, -9, -11, -14, -17, -21, -24, -28, -33, -36, -41, -45]
+  }
+}

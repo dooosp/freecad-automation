@@ -5,7 +5,8 @@ import Ajv2020 from 'ajv/dist/2020.js';
 import { publishAtomicOutputSet } from '../../../lib/atomic-output-publication.js';
 import { drawingBindingResolver, matchingIntent } from './drawing-bindings.js';
 import { digest, readDrawingInputs } from './drawing-inputs.js';
-import { fitCallout, fitTableReceipt, parseInspectionTolerance } from './tolerance-parser.js';
+import { assertDistinctOutputs } from './output-aliases.js';
+import { fitCallout, fitTableReceipt, fitVerificationReceipt, parseInspectionTolerance } from './tolerance-parser.js';
 
 const schema = JSON.parse(readFileSync(new URL('../../../schemas/traceability-bridge.schema.json', import.meta.url), 'utf8'));
 const validateBridge = new Ajv2020({ strict: false }).compile(schema);
@@ -38,10 +39,11 @@ function buildSpecifications(drawing, samples) {
   const criticals = config.quality?.critical_dimensions;
   if (!Array.isArray(criticals) || !criticals.length) throw new Error('No source critical dimensions.');
   uniqueIds(criticals.map(c => text(c?.id, 'Critical dimension ID')), 'critical dimension');
-  const dimensions = intent.required_dimensions;
+  const attested = drawing.provenance.status === 'verified';
+  const dimensions = attested ? intent.required_dimensions : config.drawing_intent?.required_dimensions || [];
   uniqueIds(dimensions.map(d => text(d?.id, 'Drawing dimension ID')), 'drawing dimension');
   const matches = criticals.map(c => matchingIntent(c, dimensions));
-  const resolveBinding = drawingBindingResolver(drawing);
+  const resolveBinding = attested ? drawingBindingResolver(drawing) : () => null;
   const characteristics = [];
   const unresolved = [];
   const linked = new Set(matches.filter(Boolean));
@@ -83,8 +85,9 @@ export async function exportInspectionRequirements(options) {
     requirements_file: 'requirements.json', requirements_sha256: digest(requirementsBytes),
     inputs: {
       ...Object.fromEntries(Object.entries(drawing.inputs).map(([key, source]) => [key, source.receipt])),
-      ...(drawing.config.quality.critical_dimensions.some(c => fitCallout(c.tolerance)) ? { fit_table: fitTableReceipt } : {}),
+      ...(drawing.config.quality.critical_dimensions.some(c => fitCallout(c.tolerance)) ? { fit_table: fitTableReceipt, fit_verification: fitVerificationReceipt } : {}),
     },
+    binding_provenance: drawing.provenance,
     characteristics, unresolved_dimensions: unresolved,
   };
   if (!validateBridge(bridge)) throw new Error('Invalid traceability bridge: ' + JSON.stringify(validateBridge.errors));
@@ -92,8 +95,7 @@ export async function exportInspectionRequirements(options) {
   await mkdir(directory, { recursive: true });
   const canonical = await realpath(directory);
   const requirementsPath = join(canonical, 'requirements.json'), bridgePath = join(canonical, 'traceability_bridge.json');
-  const sourceFiles = await Promise.all(Object.values(drawing.inputs).map(s => realpath(s.path)));
-  if ([requirementsPath, bridgePath].some(path => sourceFiles.includes(path))) throw new Error('An output would overwrite an input.');
+  await assertDistinctOutputs(Object.values(drawing.inputs).map(s => s.path), [requirementsPath, bridgePath]);
   await publishAtomicOutputSet({ directory: canonical, outputs: [
     { path: requirementsPath, content: requirementsBytes }, { path: bridgePath, content: bytes(bridge) },
   ] });
