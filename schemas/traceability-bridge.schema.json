@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Drawing inspection specification bridge",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "artifact_type", "part", "revision", "requirements_file", "requirements_sha256", "inputs", "characteristics", "unresolved_dimensions"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "artifact_type": { "const": "inspection_specification_bridge" },
+    "part": { "$ref": "#/$defs/text" },
+    "revision": { "$ref": "#/$defs/text" },
+    "requirements_file": { "const": "requirements.json" },
+    "requirements_sha256": { "$ref": "#/$defs/sha256" },
+    "inputs": {
+      "type": "object",
+      "required": ["config", "drawing_intent", "feature_catalog", "traceability", "svg"],
+      "additionalProperties": { "$ref": "#/$defs/receipt" }
+    },
+    "characteristics": {
+      "type": "array", "minItems": 1,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["id", "drawing_ref", "unit", "lower", "upper", "samples", "binding"],
+        "properties": {
+          "id": { "$ref": "#/$defs/text" },
+          "drawing_ref": { "$ref": "#/$defs/text" },
+          "unit": { "enum": ["mm", "inch", "in"] },
+          "lower": { "$ref": "#/$defs/decimal" },
+          "upper": { "$ref": "#/$defs/decimal" },
+          "samples": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "#/$defs/text" } },
+          "binding": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/binding" }] }
+        }
+      }
+    },
+    "unresolved_dimensions": {
+      "type": "array",
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["id", "name", "reason"],
+        "properties": {
+          "id": { "$ref": "#/$defs/text" },
+          "name": { "$ref": "#/$defs/text" },
+          "reason": { "$ref": "#/$defs/text" }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "text": { "type": "string", "minLength": 1 },
+    "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "decimal": { "type": "string", "pattern": "^-?[0-9]+(?:\\.[0-9]+)?$" },
+    "receipt": {
+      "type": "object", "additionalProperties": false, "required": ["sha256", "size_bytes"],
+      "properties": { "sha256": { "$ref": "#/$defs/sha256" }, "size_bytes": { "type": "integer", "minimum": 0 } }
+    },
+    "binding": {
+      "type": "object", "additionalProperties": false,
+      "required": ["dimension_id", "view", "feature_id", "svg_element_id", "svg_annotation_id", "bbox"],
+      "properties": {
+        "dimension_id": { "$ref": "#/$defs/text" },
+        "view": { "$ref": "#/$defs/text" },
+        "feature_id": { "$ref": "#/$defs/text" },
+        "svg_element_id": { "type": ["string", "null"], "minLength": 1 },
+        "svg_annotation_id": { "type": ["string", "null"], "minLength": 1 },
+        "bbox": {
+          "description": "Verified minX, minY, maxX, maxY in root SVG user coordinates, when available.",
+          "oneOf": [{ "type": "null" }, { "type": "array", "minItems": 4, "maxItems": 4, "items": { "type": "number" } }]
+        }
+      }
+    }
+  }
+}
