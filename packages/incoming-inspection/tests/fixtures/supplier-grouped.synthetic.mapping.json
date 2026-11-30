@@ -1,0 +1,11 @@
+{
+  "part": "접수정보 / 부품",
+  "revision": "접수정보 / 도면개정",
+  "lot": "접수정보 / 로트",
+  "sample": "검사대상 / 표본",
+  "characteristic": "검사대상 / 검사항목",
+  "value": "측정 / 실측값",
+  "unit": "측정 / 단위",
+  "supplier_result": "협력사판정",
+  "supplier": "협력사"
+}

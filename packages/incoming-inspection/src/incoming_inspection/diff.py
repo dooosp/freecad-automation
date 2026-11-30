@@ -231,10 +231,16 @@ def _unmatched_changes(before_grouped, after_grouped, before_rows, after_rows):
     return changes
 
 
+def _layout(source):
+    if "worksheet" in source:
+        return tuple(source["worksheet"][k] for k in ("sheet", "header_row", "header_depth"))
+    return None
+
+
 def compare_reviews(before: dict, after: dict) -> dict:
     """Classify events across two submissions, preserving evidence on each side."""
-    before_results, before_unmatched, before_rows = _validated_indexes(before, "before")
-    after_results, after_unmatched, after_rows = _validated_indexes(after, "after")
+    before_results, before_unmatched, before_rows = _validated_indexes(before, "before", allow_worksheet=True)
+    after_results, after_unmatched, after_rows = _validated_indexes(after, "after", allow_worksheet=True)
     result = {
         "schema_version": 1, "mode": "comparison", "reasons": [],
         "before": before, "after": after, "changes": [], "unmatched_changes": [],
@@ -254,6 +260,8 @@ def compare_reviews(before: dict, after: dict) -> dict:
         reasons.insert(0, "requirements_changed")
     if before["rule_version"] != after["rule_version"]:
         reasons.append("rule_version_changed")
+    if _layout(before["source"]) != _layout(after["source"]):
+        reasons.append("measurement_layout_changed")
     if reasons:
         return {**result, "mode": "full_review_required", "reasons": reasons}
 

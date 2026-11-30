@@ -2,6 +2,7 @@
 
 from collections import Counter
 from html import escape
+from .worksheet_evidence import coordinate
 
 
 STATUSES = {
@@ -30,6 +31,7 @@ REASONS = {
     "identity_changed": "검토 건 식별 정보 변경",
     "requirements_changed": "구매자 검사 기준 변경",
     "mapping_changed": "CSV 열 매핑 변경",
+    "measurement_layout_changed": "측정 자료 형식, 시트 또는 머리글 선택 변경",
     "rule_version_changed": "판정 규칙 버전 변경",
 }
 
@@ -137,7 +139,7 @@ def _section(anchor, title, content):
 
 def _identity(review):
     identity = review["identity"]
-    supplier_source = "CSV 열 대조" if review["supplier_source"] == "csv" else "담당자 입력"
+    supplier_source = {"csv": "CSV 열 대조", "xlsx": "XLSX 열 대조", "operator": "담당자 입력"}[review["supplier_source"]]
     return f"""<dl class="identity">
 <div><dt>부품 번호</dt><dd>{_text(identity["part"])}</dd></div>
 <div><dt>도면 개정</dt><dd>{_text(identity["revision"])}</dd></div>
@@ -250,7 +252,7 @@ def _result_tables(review, prefix=""):
             for row in review["unmatched_rows"]
         ]
         unmatched = "<h3>대조 제외 행</h3>" + _table(
-            "대조 제외 행", ["CSV 행", "특성", "표본", "사유"], unmatched_rows,
+            "대조 제외 행", ["Excel 행" if "worksheet" in review["source"] else "CSV 행", "특성", "표본", "사유"], unmatched_rows,
         )
     return f'<dl class="counts">{counts_html}</dl>{results}{unmatched}'
 
@@ -268,25 +270,42 @@ def _evidence(review, prefix=""):
         "구매자 검사 기준", ["특성", "도면 위치", "허용 범위", "필수 표본"], requirement_rows,
     )
     source = review["source"]
+    sheet = source.get("worksheet")
+    label = "XLSX" if sheet else "CSV"
+    selection = ""
+    headers = source["headers"]
+    if sheet:
+        selection = (f'<p>시트 {_text(sheet["sheet"])} · 머리글 시작 {sheet["header_row"]}행 · '
+                     f'머리글 {sheet["header_depth"]}개 행</p>')
+        headers = [f"{col} · {header}" for col, header in zip(sheet["columns"], headers)]
     source_rows = []
     for row in source["rows"]:
-        cells = "".join(f'<td class="source-cell">{escape(cell)}</td>' for cell in row["cells"])
+        contents = []
+        for index, cell in enumerate(row["cells"]):
+            text = escape(cell)
+            if sheet:
+                origin = row.get("merged_from", {}).get(sheet["columns"][index])
+                if origin:
+                    donor, _ = coordinate(origin)
+                    text += f'<a href="#{prefix}source-row-{donor}">병합 {_text(origin)}</a>'
+            contents.append(f'<td class="source-cell">{text}</td>')
+        cells = "".join(contents)
         number = _text(row["row"])
         source_rows.append(
             f'<tr id="{prefix}source-row-{number}"><th scope="row">{number}</th>{cells}</tr>'
         )
-    original_rows = _table("CSV 원본 행", ["행", *source["headers"]], source_rows)
+    original_rows = _table(f"{label} 원본 행", ["행", *headers], source_rows)
     if not source_rows:
         original_rows = '<p class="empty">제출된 측정 행이 없습니다.</p>'
     inputs = review["inputs"]
     inputs_rows = [
         f'<tr><th scope="row">{label}</th><td>{_text(inputs[key]["path"])}</td>'
         f'<td><code class="hash">{_text(inputs[key]["sha256"])}</code></td></tr>'
-        for key, label in (("requirements", "검사 기준"), ("mapping", "열 매핑"), ("measurements", "CSV"))
+        for key, label in (("requirements", "검사 기준"), ("mapping", "열 매핑"), ("measurements", label))
     ]
     provenance = _table("입력 파일", ["입력", "보관 경로", "SHA-256"], inputs_rows)
     return (
-        f"<h3>구매자 검사 기준</h3>{requirements}<h3>CSV 원본 행</h3>{original_rows}"
+        f"<h3>구매자 검사 기준</h3>{requirements}<h3>{label} 원본 행</h3>{selection}{original_rows}"
         f'<h3>입력 파일</h3><p>판정 규칙 버전 {_text(review["rule_version"])}</p>{provenance}'
     )
 
