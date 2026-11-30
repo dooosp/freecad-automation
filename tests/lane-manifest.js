@@ -56,6 +56,8 @@ export const TEST_LANES = Object.freeze([
       Object.freeze({ label: 'DFM actionable issue contracts', args: Object.freeze(['tests/dfm-actionable.test.js']) }),
       Object.freeze({ label: 'Decision-ready report summary', args: Object.freeze(['tests/report-decision-summary.test.js']) }),
       Object.freeze({ label: 'Report current-input evidence provenance', args: Object.freeze(['tests/report-evidence-provenance.test.js']) }),
+      Object.freeze({ label: 'Inspection requirements from drawing evidence', args: Object.freeze(['tests/inspection-bridge-export.test.js']) }),
+      Object.freeze({ label: 'Inspection review drawing annotations', args: Object.freeze(['tests/inspection-bridge-annotate.test.js']) }),
       Object.freeze({ label: 'Effective create/draw input provenance', args: Object.freeze(['tests/effective-input-provenance.test.js']) }),
       Object.freeze({ label: 'Drawing service effective input snapshots', args: Object.freeze(['tests/drawing-service-effective-input.test.js']) }),
       Object.freeze({ label: 'Studio artifact re-entry', args: Object.freeze(['tests/studio-artifact-actions.test.js']) }),

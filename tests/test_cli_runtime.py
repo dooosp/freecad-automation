@@ -1,6 +1,8 @@
 import subprocess
 import hashlib
 import json
+import os
+import sys
 import tomllib
 import uuid
 import xml.etree.ElementTree as ET
@@ -257,6 +259,69 @@ def test_assembly_report_keeps_authored_config_for_provenance(tmp_path, options)
         assert evidence["status"] == "unknown"
         assert "manifest-missing" in evidence["reason_codes"]
         assert "report-config-mismatch" not in evidence["reason_codes"]
+
+
+def test_pcb_drawing_to_supplier_review_and_annotated_sheet(tmp_path):
+    if not has_freecad_runtime():
+        pytest.skip("FreeCAD runtime not available")
+    out = tmp_path / "draw"
+    config = tmp_path / "pcb_mount_plate.toml"
+    example = (ROOT / "configs/examples/pcb_mount_plate.toml").read_text()
+    assert example.count('directory = "output"') == 1
+    config.write_text(example.replace('directory = "output"', f'directory = {json.dumps(str(out))}'))
+    run_cli(["draw", str(config), "--override", "configs/overrides/pcb_mount_plate_verified.json"])
+    svg = out / "pcb_mount_plate_drawing.svg"
+    original = svg.read_bytes()
+    spec = tmp_path / "spec"
+    run_cli(["export-inspection-requirements", "--config", str(config),
+             "--drawing-intent", str(out / "pcb_mount_plate_drawing_intent.json"),
+             "--feature-catalog", str(out / "pcb_mount_plate_feature_catalog.json"),
+             "--traceability", str(out / "pcb_mount_plate_traceability.json"),
+             "--samples", "S1,S2,S3", "--out-dir", str(spec)])
+    bridge = json.loads((spec / "traceability_bridge.json").read_bytes())
+    assert bridge["inputs"]["svg"]["sha256"] == hashlib.sha256(original).hexdigest()
+    assert {row["id"]: row["binding"]["dimension_id"] for row in bridge["characteristics"]} == {
+        "cd-01": "STANDOFF_HEIGHT", "cd-02": "CONNECTOR_SLOT_POSITION",
+    }
+
+    package = ROOT / "packages/incoming-inspection"
+    def inspection(*args):
+        return subprocess.run([sys.executable, "-m", "incoming_inspection", *args], cwd=tmp_path,
+                              env={**os.environ, "PYTHONPATH": str(package / "src")},
+                              capture_output=True, text=True, check=True)
+    csv_path = ROOT / "tests/fixtures/inspection-bridge/pcb_mount_plate.synthetic.csv"
+    review = tmp_path / "first"
+    def review_file(source, destination):
+        inspection("review", "--requirements", spec / "requirements.json",
+                   "--mapping", package / "tests/fixtures/supplier-b.json",
+                   "--measurements", source, "--supplier", "DEMO", "--lot", "DEMO-1", "--out", destination)
+    review_file(csv_path, review)
+    reviewed = json.loads((review / "review.json").read_bytes())
+    assert reviewed["inputs"]["requirements"]["sha256"] == bridge["requirements_sha256"]
+    pairs = {(r["characteristic"], r["sample"]): r for r in reviewed["results"]}
+    assert pairs["cd-01", "S2"]["computed_result"] == "out_of_tolerance"
+    assert pairs["cd-01", "S3"]["computed_result"] == "missing"
+    assert "supplier_result_mismatch" in pairs["cd-02", "S1"]["reasons"]
+    assert pairs["cd-02", "S3"]["computed_result"] == "cannot_evaluate"
+    annotated = review / "annotated.svg"
+    run_cli(["annotate-inspection-svg", "--svg", str(svg), "--bridge", str(spec / "traceability_bridge.json"),
+             "--review", str(review / "review.json"), "--out", str(annotated), "--highlight-pass"])
+    overlay = ET.parse(annotated)
+    for color in ("red", "amber"):
+        assert len(overlay.findall(f".//*[@data-inspection-outline='{color}']")) == 2
+    assert "NG · S2" in "".join(overlay.getroot().itertext())
+    assert (review / "report.html").is_file() and svg.read_bytes() == original
+
+    revised_csv = tmp_path / "revised.csv"
+    revised_csv.write_text(csv_path.read_text().replace("8.12", "8.04"))
+    revised = tmp_path / "revised"
+    review_file(revised_csv, revised)
+    changes = tmp_path / "changes"
+    inspection("diff", review / "review.json", revised / "review.json", "--out", changes)
+    diff = json.loads((changes / "diff.json").read_bytes())
+    assert [(r["characteristic"], r["sample"]) for r in diff["changes"] if r["kind"] == "changed"] == [
+        ("cd-01", "S2"),
+    ]
 
 
 def test_cli_report_unverified_evidence_warns_without_failing_generation(tmp_path):
