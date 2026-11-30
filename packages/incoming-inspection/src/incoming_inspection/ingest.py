@@ -6,6 +6,10 @@ import csv
 import io
 import json
 import re
+from itertools import islice
+from pathlib import Path
+
+from .xlsx import MAX_ARCHIVE, merged_context, read_worksheet
 from decimal import Decimal, InvalidOperation
 
 
@@ -130,32 +134,48 @@ def _load_mapping(data: bytes) -> dict:
     return mapping
 
 
+def _headers(headings, label):
+    if not headings or any(not heading.strip() for heading in headings):
+        raise ValueError(f"{label} must have a header with no empty column names")
+    if len(set(headings)) != len(headings):
+        raise ValueError(f"duplicate {label} header")
+
+
+def _header_unit(mapping):
+    if "unit" in mapping:
+        return None
+    match = VALUE_HEADER_UNIT.fullmatch(mapping["value"].strip())
+    if match is None:
+        raise ValueError("missing mapping field 'unit': the value header must end in (mm), (inch) or (in)")
+    return match[1].lower()
+
+
+def validate_mapping_headers(data, headings, label="CSV"):
+    mapping = _load_mapping(data)
+    _headers(headings, label)
+    for field, heading in mapping.items():
+        if heading not in headings:
+            raise ValueError(f"mapped {label} column {heading!r} for {field!r} is missing")
+    _header_unit(mapping)
+    return mapping
+
+
+def _mapped_row(number, raw, interpreted, indexes, unit):
+    mapped = {field: interpreted[index].strip() for field, index in indexes.items()}
+    return {"row": number, "cells": raw, "supplier": None, "supplier_result": None,
+            "unit": unit, **mapped}
+
+
 def load_measurements(data: bytes, mapping_data: bytes) -> tuple[list[str], list[dict], str]:
-    """Return raw headers, logically indexed records, and the supplier field source."""
-    mapping = _load_mapping(mapping_data)
+    """Return the original CSV contract including logical (nonempty) record numbers."""
     reader = csv.reader(io.StringIO(_decode(data, "measurements"), newline=""), strict=True)
     try:
         headings = next(reader, [])
     except csv.Error as error:
         raise ValueError(f"invalid CSV header: {error}") from error
-    if not headings or any(not heading.strip() for heading in headings):
-        raise ValueError("CSV must have a header with no empty column names")
-    if len(set(headings)) != len(headings):
-        raise ValueError("duplicate CSV header")
-
-    headings_by_field = {}
-    for field, heading in mapping.items():
-        if heading not in headings:
-            raise ValueError(f"mapped CSV column {heading!r} for {field!r} is missing")
-        headings_by_field[field] = headings.index(heading)
-
-    header_unit = None
-    if "unit" not in mapping:
-        match = VALUE_HEADER_UNIT.fullmatch(mapping["value"].strip())
-        if match is None:
-            raise ValueError("missing mapping field 'unit': the value header must end in (mm), (inch) or (in)")
-        header_unit = match[1].lower()
-
+    mapping = validate_mapping_headers(mapping_data, headings)
+    indexes = {field: headings.index(name) for field, name in mapping.items()}
+    unit = _header_unit(mapping)
     rows = []
     try:
         for cells in reader:
@@ -163,18 +183,74 @@ def load_measurements(data: bytes, mapping_data: bytes) -> tuple[list[str], list
                 continue
             number = len(rows) + 1
             if len(cells) != len(headings):
-                raise ValueError(
-                    f"CSV row {number} has {len(cells)} fields, expected {len(headings)}"
-                )
-            mapped = {
-                field: cells[headings_by_field[field]].strip()
-                for field in headings_by_field
-            }
-            rows.append({
-                "row": number, "cells": cells, "supplier": None, "supplier_result": None,
-                "unit": header_unit, **mapped,
-            })
+                raise ValueError(f"CSV row {number} has {len(cells)} fields, expected {len(headings)}")
+            rows.append(_mapped_row(number, cells, cells, indexes, unit))
     except csv.Error as error:
         raise ValueError(f"invalid CSV row {len(rows) + 1}: {error}") from error
-    supplier_source = "csv" if "supplier" in mapping else "operator"
-    return headings, rows, supplier_source
+    return headings, rows, "csv" if "supplier" in mapping else "operator"
+
+
+def load_workbook_measurements(data, mapping_data, **selection):
+    table = read_worksheet(data, **selection)
+    mapping = validate_mapping_headers(mapping_data, table.headers, "XLSX")
+    indexes = {field: table.headers.index(name) for field, name in mapping.items()}
+    source = dict(table.rows)
+    cols = table.selection["columns"]
+    table.selection["mapped_columns"] = {field: cols[index] for field, index in indexes.items()}
+    origins = merged_context(table.selection, source)
+    unit = _header_unit(mapping)
+    rows = []
+    for number, raw in table.rows:
+        values = raw.copy()
+        inherited = {}
+        for field, index in indexes.items():
+            column = cols[index]
+            donor = origins.get((number, column))
+            if donor is not None:
+                if donor not in source:
+                    raise ValueError(f"missing merged anchor for {field} at worksheet row {number}")
+                values[index] = source[donor][index]
+                inherited[column] = column + str(donor)
+        row = _mapped_row(number, raw, values, indexes, unit)
+        if inherited:
+            row["merged_from"] = inherited
+        rows.append(row)
+    return table.headers, rows, "xlsx" if "supplier" in mapping else "operator", table.selection
+
+
+def is_workbook(path, *, sheet=None, header_row=None, header_depth=None):
+    suffix = Path(path).suffix.lower()
+    if suffix == ".xlsx":
+        return True
+    if suffix not in {"", ".csv"}:
+        raise ValueError("unsupported measurements format; use CSV or .xlsx")
+    if any(option is not None for option in (sheet, header_row, header_depth)):
+        raise ValueError("sheet and header options are only available for .xlsx")
+    return False
+
+
+def read_workbook_bytes(path):
+    with Path(path).open("rb") as stream:
+        data = stream.read(MAX_ARCHIVE + 1)
+    if len(data) > MAX_ARCHIVE:
+        raise ValueError("XLSX archive exceeds 32 MiB")
+    return data
+
+
+def load_measurement_sample(path, *, sheet=None, header_row=None, header_depth=None):
+    """One header plus up to nine raw records; reserve the physical header band within the ten-row cap."""
+    options = dict(sheet=sheet, header_row=header_row, header_depth=header_depth)
+    if is_workbook(path, **options):
+        table = read_worksheet(read_workbook_bytes(path), sample=True, **options)
+        return table.headers, [cells for _, cells in table.rows]
+    try:
+        with Path(path).open(encoding="utf-8-sig", newline="") as stream:
+            reader = csv.reader(stream, strict=True)
+            headings = next(reader, [])
+            _headers(headings, "CSV")
+            sample = list(islice((row for row in reader if row), 9))
+            if any(len(cells) != len(headings) for cells in sample):
+                raise ValueError("invalid CSV row width in mapping sample")
+            return headings, sample
+    except (UnicodeError, csv.Error) as error:
+        raise ValueError(f"invalid UTF-8 CSV sample: {error}") from error

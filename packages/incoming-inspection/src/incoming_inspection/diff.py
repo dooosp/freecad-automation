@@ -3,6 +3,10 @@
 import re
 from collections import defaultdict, deque
 from decimal import Decimal, InvalidOperation
+from pathlib import PurePosixPath
+
+from .ingest import REQUIRED_FIELDS, OPTIONAL_FIELDS
+from .xlsx import MAX_HEADER_DEPTH, MAX_ROW, coordinate, merged_context
 
 _IDENTITY_FIELDS = ("part", "revision", "lot", "supplier")
 _RESULT_STATUSES = ("in_tolerance", "out_of_tolerance", "missing", "cannot_evaluate")
@@ -85,6 +89,57 @@ def _source_rows(source):
     return rows
 
 
+def _worksheet_rows(review, rows):
+    """Validate physical row references and restore explicit merged context for comparison."""
+    source = review["source"]
+    sheet = source.get("worksheet")
+    path = review["inputs"]["measurements"]["path"]
+    is_xlsx = path.lower().endswith(".xlsx")
+    if not is_xlsx:
+        if "worksheet" in source or review["supplier_source"] == "xlsx":
+            raise ValueError("worksheet selection disagrees with the measurement snapshot")
+        return rows
+    if path != "inputs/measurements.xlsx" or not isinstance(sheet, dict) or review["supplier_source"] == "csv":
+        raise ValueError("XLSX review lacks worksheet selection")
+    start, depth, cols = sheet["header_row"], sheet["header_depth"], sheet["columns"]
+    if (not _nonempty_text(sheet["sheet"]) or not _nonempty_text(sheet["part"])
+            or PurePosixPath(sheet["part"]).is_absolute() or ".." in PurePosixPath(sheet["part"]).parts
+            or type(start) is not int or type(depth) is not int or not 1 <= depth <= MAX_HEADER_DEPTH
+            or not 1 <= start <= start + depth - 1 <= MAX_ROW
+            or not isinstance(cols, list) or len(cols) != len(source["headers"])
+            or not all(_nonempty_text(c) for c in cols)
+            or any(n < start + depth or n > MAX_ROW for n in rows)):
+        raise ValueError("invalid XLSX worksheet selection or row coordinates")
+    positions = [coordinate(c + "1") for c in cols]
+    numbers = [col for _, col in positions]
+    if any(row != 1 for row, _ in positions) or numbers != sorted(set(numbers)):
+        raise ValueError("invalid XLSX column coordinates")
+    regions = sheet["merged_ranges"]
+    if not isinstance(regions, list) or len(regions) > 10_000 or not all(_nonempty_text(ref) for ref in regions):
+        raise ValueError("invalid XLSX merge evidence")
+    mapping = sheet["mapped_columns"]
+    if (not isinstance(mapping, dict) or not set(REQUIRED_FIELDS) <= set(mapping) <= set(REQUIRED_FIELDS + OPTIONAL_FIELDS)
+            or not all(col in cols for col in mapping.values()) or len(set(mapping.values())) != len(mapping)
+            or ("supplier" in mapping) != (review["supplier_source"] == "xlsx")):
+        raise ValueError("invalid XLSX mapped column evidence")
+    origins = merged_context(sheet, rows)
+    effective = rows.copy()
+    for record in source["rows"]:
+        number = record["row"]
+        values = list(rows[number])
+        expected = {c: c + str(origins[number, c]) for c in mapping.values() if (number, c) in origins}
+        if record.get("merged_from", {}) != expected:
+            raise ValueError("unbound XLSX merged cell")
+        for column in expected:
+            donor = origins[number, column]
+            index = cols.index(column)
+            if donor not in rows or values[index] != "":
+                raise ValueError("invalid XLSX merged cell reference")
+            values[index] = rows[donor][index]
+        effective[number] = tuple(values)
+    return effective
+
+
 def _index_results(results, expected_pairs, remaining_rows):
     if not isinstance(results, list):
         raise ValueError("results must be a list")
@@ -147,18 +202,18 @@ def _validated_indexes(review, label):
         identity = review["identity"]
         if not all(_nonempty_text(identity[field]) for field in _IDENTITY_FIELDS):
             raise ValueError("invalid review identity")
-        if review["supplier_source"] not in ("csv", "operator"):
+        if review["supplier_source"] not in ("csv", "xlsx", "operator"):
             raise ValueError("invalid supplier source")
         _validate_inputs(review)
         pairs = _requirement_pairs(review["requirements"], identity)
-        rows = _source_rows(review["source"])
+        rows = _worksheet_rows(review, _source_rows(review["source"]))
         remaining_rows = set(rows)
         expected = _index_results(review["results"], pairs, remaining_rows)
         unmatched = _group_unmatched(review["unmatched_rows"], remaining_rows)
         if remaining_rows:
             raise ValueError("review omits entries for CSV source rows")
         return expected, unmatched, rows
-    except (KeyError, TypeError, ValueError) as error:
+    except (AttributeError, KeyError, TypeError, ValueError) as error:
         raise ValueError(f"invalid {label} review: {error}") from None
 
 
@@ -225,6 +280,12 @@ def _unmatched_changes(before_grouped, after_grouped, before_rows, after_rows):
     return changes
 
 
+def _layout(source):
+    if "worksheet" in source:
+        return tuple(source["worksheet"][k] for k in ("sheet", "header_row", "header_depth"))
+    return None
+
+
 def compare_reviews(before: dict, after: dict) -> dict:
     """Classify events across two submissions, preserving evidence on each side."""
     before_results, before_unmatched, before_rows = _validated_indexes(before, "before")
@@ -248,6 +309,8 @@ def compare_reviews(before: dict, after: dict) -> dict:
         reasons.insert(0, "requirements_changed")
     if before["rule_version"] != after["rule_version"]:
         reasons.append("rule_version_changed")
+    if _layout(before["source"]) != _layout(after["source"]):
+        reasons.append("measurement_layout_changed")
     if reasons:
         return {**result, "mode": "full_review_required", "reasons": reasons}
 
