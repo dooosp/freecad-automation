@@ -193,3 +193,10 @@ jobs:
 
       - name: Run Python lane
         run: npm run test:py
+
+      - name: Verify the standalone incoming inspection tool
+        working-directory: packages/incoming-inspection
+        run: |
+          PYTHONPATH=src python3 -m unittest discover -s tests
+          python3 -m unittest discover -s benchmarks/tests
+          python3 benchmarks/scripts/score_benchmark.py --out "$RUNNER_TEMP/incoming-inspection-benchmark.json"
