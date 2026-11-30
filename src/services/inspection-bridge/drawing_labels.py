@@ -48,6 +48,10 @@ def resolve_labels(root):
     """Index annotated, visible text in the coordinate system of the source viewBox."""
     parents = {child: parent for parent in root.iter() for child in parent}
     labels = defaultdict(list)
+    # This reader implements the CAD generator's presentation attributes and affine transforms.
+    # A stylesheet may change visibility, text metrics, or positions through arbitrary selectors.
+    if any("".join(style.itertext()).strip() for style in root.iter(svg_tag("style"))):
+        return labels, {}
     try:
         contexts = svg_contexts(root)
     except (ValueError, OverflowError):
@@ -55,19 +59,31 @@ def resolve_labels(root):
         return labels, {}
     for label in root.iter(svg_tag("text")):
         dimension = label.get("data-dim-id")
-        if not dimension or label.get("data-annotation-role", "label") != "label":
+        # Plain text runs share their parent's placement. Per-run coordinates or styling
+        # need a text layout engine and cannot use the parent's bounding box.
+        positioned_runs = any(child.tag != svg_tag("tspan") or child.attrib
+                              for child in label.iter() if child is not label)
+        if (not dimension or label.get("data-annotation-role", "label") != "label" or positioned_runs
+                or not all(re.fullmatch(NUMBER, label.get(axis, "")) for axis in ("x", "y"))):
             continue
         view = None
         node = label
+        fill = None
         while node is not None:
             style = {k.strip().lower(): v.strip().lower().removesuffix("!important").strip()
                      for k, v in (rule.split(":", 1) for rule in node.get("style", "").split(";") if ":" in rule)}
+            props = {**node.attrib, **style}
+            if fill is None and props.get("fill", "inherit") != "inherit":
+                fill = props["fill"]
             if (local_tag(node) in {"defs", "symbol", "clipPath", "mask", "pattern"}
                     or (node is not root and local_tag(node) == "svg")
-                    or style.get("display", node.get("display")) == "none"
-                    or style.get("visibility", node.get("visibility")) in {"hidden", "collapse"}
-                    or re.fullmatch(r"0+(?:\.0+)?", style.get("opacity", node.get("opacity", "")))
-                    or "transform" in style):
+                    or props.get("display", "inline") != "inline"
+                    or props.get("visibility", "visible") != "visible"
+                    or any(not positive_opacity(props.get(key, "1")) for key in ("opacity", "fill-opacity"))
+                    or any(k in props for k in ("clip-path", "mask", "filter", "textLength", "dx", "dy",
+                           "rotate", "writing-mode", "baseline-shift", "dominant-baseline", "alignment-baseline",
+                           "letter-spacing", "word-spacing", "transform-origin"))
+                    or any(k in style for k in ("font", "transform", "x", "y"))):
                 break
             if view is None:
                 if node.get("id", "").startswith("drawing-view-"):
@@ -76,10 +92,16 @@ def resolve_labels(root):
                     view = next((token[len("dimensions-"):] for token in node.get("class", "").split()
                                  if token.startswith("dimensions-")), node.get("data-view"))
             if node is root:
-                labels[(dimension, view)].append(label)
+                if fill is None or re.fullmatch(r"#[\da-fA-F]{6}|#[\da-fA-F]{3}|black|white", fill):
+                    labels[(dimension, view)].append(label)
                 break
             node = parents.get(node)
     return labels, contexts
+
+
+def positive_opacity(value):
+    number = value.strip().removesuffix("%")
+    return bool(re.fullmatch(NUMBER, number) and float(number) > 0)
 
 
 def binding_box(binding, labels, contexts, sheet):

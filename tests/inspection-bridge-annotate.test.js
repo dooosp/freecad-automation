@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { link, mkdtemp, mkdir, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
-const ROOT = resolve(import.meta.dirname, '..');
+const ROOT = fileURLToPath(new URL('../', import.meta.url));
 const PY_SRC = join(ROOT, 'packages/incoming-inspection/src');
 const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="210mm" height="100mm" viewBox="-5 -5 420 200"><g id="drawing-view-front" transform="translate(100,40)"><g class="dimensions-front plan-dimensions-front" transform="scale(2)"><text data-annotation-id="height-label" data-dim-id="STANDOFF_HEIGHT" data-feature-id="posts" x="10" y="5" font-size="2" transform="rotate(-90 10 5)">8</text></g></g></svg>';
 const digest = (bytes) => createHash('sha256').update(bytes).digest('hex');
@@ -34,7 +35,9 @@ async function fixture(t) {
   const bridge = {
     schema_version: 1, artifact_type: 'inspection_specification_bridge', part: 'Board', revision: 'A',
     requirements_file: 'requirements.json', requirements_sha256: digest(await readFile(requirementsPath)),
-    inputs: { config: dummy, drawing_intent: dummy, feature_catalog: dummy, traceability: dummy, svg: receipt(svg) },
+    binding_provenance: { status: 'verified', reason: 'connected_draw_receipts' },
+    inputs: { config: dummy, drawing_intent: dummy, feature_catalog: dummy, traceability: dummy,
+      output_manifest: dummy, dimension_map: dummy, svg: receipt(svg) },
     characteristics: [
       { ...characteristics[0], binding: { dimension_id: 'STANDOFF_HEIGHT', view: 'front', feature_id: 'posts', svg_element_id: null, svg_annotation_id: 'height-label', bbox: null } },
       { ...characteristics[1], binding: null },
@@ -92,7 +95,11 @@ test('missing, invisible and ambiguous labels are listed without placing an outl
   const f = await fixture(t);
   const text = svg.match(/<text\b[^>]+>8<\/text>/)[0];
   for (const changedDrawing of [svg.replace(text, text + text), svg.replace(text, ''),
-    svg.replace('<g id="drawing-view-front"', '<g style="display: none !important" id="drawing-view-front"')]) {
+    svg.replace('<g id="drawing-view-front"', '<g style="display: none !important" id="drawing-view-front"'),
+    svg.replace('>8</text>', '><tspan x="175" y="112">8</tspan></text>'),
+    svg.replace('<g id="drawing-view-front"', '<style>.sheet-hidden { display: none }</style><g class="sheet-hidden" id="drawing-view-front"'),
+    svg.replace('font-size="2"', 'font-size="2" opacity="0%"'),
+    svg.replace('font-size="2"', 'font-size="2" dx="52"')]) {
     await writeFile(f.svgPath, changedDrawing);
     await writeJson(f.bridgePath, { ...f.bridge, inputs: { ...f.bridge.inputs, svg: receipt(changedDrawing) } });
     const result = await f.annotate();
@@ -100,6 +107,56 @@ test('missing, invisible and ambiguous labels are listed without placing an outl
     assert.doesNotMatch(annotated, /data-inspection-outline=/);
     assert.match(annotated, /Unmapped · height/);
   }
+  const plainTextRun = svg.replace('>8</text>', '><tspan>8</tspan></text>');
+  await writeFile(f.svgPath, plainTextRun);
+  await writeJson(f.bridgePath, { ...f.bridge, inputs: { ...f.bridge.inputs, svg: receipt(plainTextRun) } });
+  const result = await f.annotate();
+  assert.match(await readFile(result.svgPath, 'utf8'), /data-inspection-outline=/);
+});
+
+test('reads the M6 XLSX supplier review and rejects disconnected worksheet or merged-cell evidence', async (t) => {
+  const f = await fixture(t);
+  const review = await readJson(join(ROOT, 'tests/fixtures/inspection-bridge/worksheet-supplier.synthetic.review.json'));
+  await writeJson(f.reviewPath, review);
+  const args = [join(ROOT, 'bin/fcad.js'), 'annotate-inspection-svg', '--bridge', f.bridgePath, '--review',
+    f.reviewPath, '--svg', f.svgPath, '--out', f.outPath];
+  execFileSync(process.execPath, args);
+  const html = await readFile(join(f.root, 'review/report.html'), 'utf8');
+  assert.match(html, /Readings/);
+  assert.match(html, /8\.12 mm/);
+  assert.equal(review.supplier_source, 'xlsx');
+  for (const mutate of [
+    (r) => { delete r.source.worksheet; },
+    (r) => { r.inputs.measurements.path = 'inputs/measurements.csv'; },
+    (r) => { r.source.rows[1].merged_from.A = 'A2'; },
+    (r) => { delete r.source.worksheet.mapped_columns.supplier; },
+    (r) => { r.source.worksheet.header_row = 3; },
+  ]) {
+    const invalid = structuredClone(review);
+    mutate(invalid);
+    await writeJson(f.reviewPath, invalid);
+    await assert.rejects(f.annotate(), /worksheet|XLSX/i);
+    assert.equal(await readFile(join(f.root, 'review/report.html'), 'utf8'), html);
+  }
+});
+
+test('protects source and companion files that alias the output names', async (t) => {
+  const f = await fixture(t);
+  const caseAlias = join(f.root, 'PART.SVG');
+  if (await stat(caseAlias).then(() => true, () => false)) {
+    await assert.rejects(f.annotate({ outPath: caseAlias }));
+    assert.equal(await readFile(f.svgPath, 'utf8'), svg);
+  }
+  const report = join(f.root, 'review/report.html');
+  await link(f.svgPath, report);
+  await assert.rejects(f.annotate());
+  assert.equal(await readFile(f.svgPath, 'utf8'), svg);
+  await assert.rejects(readFile(f.outPath), { code: 'ENOENT' });
+  await rm(report);
+  await writeFile(report, 'previous outputs');
+  await link(report, f.outPath);
+  await assert.rejects(f.annotate());
+  assert.equal(await readFile(f.outPath, 'utf8'), 'previous outputs');
 });
 
 test('rejects digest, identity and pair-coverage changes before publishing either output', async (t) => {

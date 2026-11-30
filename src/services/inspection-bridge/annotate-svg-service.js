@@ -2,13 +2,15 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { mkdir, readFile, realpath } from 'node:fs/promises';
 import { basename, dirname, extname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import Ajv2020 from 'ajv/dist/2020.js';
 import { publishAtomicOutputSet } from '../../../lib/atomic-output-publication.js';
 import { runPythonJsonScript } from '../../../lib/context-loader.js';
 import { parseInspectionEvidenceJsonBytes } from '../../../lib/inspection-evidence-onboarding.js';
+import { assertDistinctOutputs } from './output-aliases.js';
 
-const projectRoot = resolve(import.meta.dirname, '../../..');
+const projectRoot = fileURLToPath(new URL('../../../', import.meta.url));
 const bridgeSchema = JSON.parse(readFileSync(new URL('../../../schemas/traceability-bridge.schema.json', import.meta.url)));
 const validateBridge = new Ajv2020().compile(bridgeSchema);
 const parse = (bytes) => parseInspectionEvidenceJsonBytes(bytes, { requireCanonical: false });
@@ -44,8 +46,7 @@ export async function annotateInspectionSvg({ svgPath, bridgePath, reviewPath, o
   const canonicalDirectory = await realpath(directory);
   const reportPath = join(directory, 'report.html');
   const outputFiles = [target, reportPath].map((path) => join(canonicalDirectory, basename(path)));
-  const sourceFiles = await Promise.all(inputs.map((path) => realpath(path)));
-  if (outputFiles.some((path) => sourceFiles.includes(path))) throw new Error('An annotation output would overwrite an input.');
+  await assertDistinctOutputs(inputs, outputFiles);
   await publishAtomicOutputSet({ directory: canonicalDirectory, outputs: [
     { path: outputFiles[0], content: drawing.svg }, { path: outputFiles[1], content: drawing.html },
   ] });

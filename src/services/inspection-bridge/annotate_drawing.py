@@ -138,16 +138,20 @@ def render_html(filename, review, bridge, locations):
     def row(values):
         return "<tr>" + "".join(f"<td>{esc(value)}</td>" for value in values) + "</tr>"
 
+    sheet = review["source"].get("worksheet", {}).get("sheet")
+    def source_ref(number):
+        return f"{sheet} · {number}" if sheet else str(number)
+
     identity = review["identity"]
     records = []
     for item in review["results"]:
         value = item["measured_mm"]
         records.append(row([item["characteristic"], item["sample"], outcome(item)[1], item["computed_result"],
                             f"{value} mm" if value is not None else "—", ", ".join(item["reasons"]),
-                            ", ".join(map(str, item["source_rows"])) or "—", item["drawing_ref"], locations[item["characteristic"]]]))
+                            ", ".join(map(source_ref, item["source_rows"])) or "—", item["drawing_ref"], locations[item["characteristic"]]]))
     for item in review["unmatched_rows"]:
         records.append(row([item["characteristic"], item["sample"], "UNMATCHED", "—", "—",
-                            ", ".join(item["reasons"]), item["row"], "—", "No verified SVG location"]))
+                            ", ".join(item["reasons"]), source_ref(item["row"]), "—", "No verified SVG location"]))
     for item in bridge["unresolved_dimensions"]:
         records.append(row([item["id"], "—", "OUTSIDE SPECIFICATION", "—", "—", item["reason"], "—", item["name"], "—"]))
     heading = " · ".join(esc(identity[key]) for key in ("part", "revision", "lot", "supplier"))
@@ -167,7 +171,7 @@ th{{background:#edf1f4}}p,td{{font-variant-numeric:tabular-nums}}
 def annotate(data):
     bridge, review = data["bridge"], data["review"]
     # Use the same identity, sample coverage, and exclusive source-row checks as incoming-inspection diff.
-    _validated_indexes(review, "inspection")
+    _validated_indexes(review, "inspection", allow_worksheet=True)
     spec = {item["id"]: item for item in bridge["characteristics"]}
     for row in review["results"]:
         if any(row[field] != spec[row["characteristic"]][field] for field in ("drawing_ref", "unit", "lower", "upper")):

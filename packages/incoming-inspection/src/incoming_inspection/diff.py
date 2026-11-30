@@ -4,6 +4,9 @@ import re
 from collections import defaultdict, deque
 from decimal import Decimal, InvalidOperation
 
+from .ingest import OPTIONAL_FIELDS, REQUIRED_FIELDS
+from .worksheet_evidence import validate_worksheet_rows
+
 _IDENTITY_FIELDS = ("part", "revision", "lot", "supplier")
 _RESULT_STATUSES = ("in_tolerance", "out_of_tolerance", "missing", "cannot_evaluate")
 
@@ -138,7 +141,7 @@ def _group_unmatched(records, remaining_rows):
     return grouped
 
 
-def _validated_indexes(review, label):
+def _validated_indexes(review, label, *, allow_worksheet=False):
     try:
         if type(review["schema_version"]) is not int or review["schema_version"] != 1:
             raise ValueError("unsupported review schema version")
@@ -147,18 +150,21 @@ def _validated_indexes(review, label):
         identity = review["identity"]
         if not all(_nonempty_text(identity[field]) for field in _IDENTITY_FIELDS):
             raise ValueError("invalid review identity")
-        if review["supplier_source"] not in ("csv", "operator"):
+        sources = ("csv", "xlsx", "operator") if allow_worksheet else ("csv", "operator")
+        if review["supplier_source"] not in sources:
             raise ValueError("invalid supplier source")
         _validate_inputs(review)
         pairs = _requirement_pairs(review["requirements"], identity)
         rows = _source_rows(review["source"])
+        if allow_worksheet:
+            rows = validate_worksheet_rows(review, rows, REQUIRED_FIELDS, OPTIONAL_FIELDS)
         remaining_rows = set(rows)
         expected = _index_results(review["results"], pairs, remaining_rows)
         unmatched = _group_unmatched(review["unmatched_rows"], remaining_rows)
         if remaining_rows:
             raise ValueError("review omits entries for CSV source rows")
         return expected, unmatched, rows
-    except (KeyError, TypeError, ValueError) as error:
+    except (AttributeError, KeyError, TypeError, ValueError) as error:
         raise ValueError(f"invalid {label} review: {error}") from None
 
 
