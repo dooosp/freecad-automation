@@ -8,6 +8,7 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from copy import deepcopy
 from pathlib import Path
+from unittest.mock import patch
 
 from incoming_inspection.cli import main
 from incoming_inspection.diff import compare_reviews
@@ -195,6 +196,36 @@ class XlsxTest(unittest.TestCase):
         self.assertEqual(load_measurement_sample(csv)[1][-1], ["r8", "8"])
         with self.assertRaisesRegex(ValueError, "only available"):
             load_measurement_sample(csv, header_row=2)
+
+    def test_bounded_shared_and_merged_header_text_in_preview_and_full_read(self):
+        shared_rows = {1: {"A": "H"}, **{n: {"A": ("s", "0")} for n in range(2, 6)}}
+        repeated = make_workbook([("Data", shared_rows, [])], shared=[("가", "나", "다")])
+        grouped = make_workbook([("Data", {1: {"A": "ABCD"}, 2: {"A": "X", "B": "Y"}}, ["A1:B1"])])
+        for name, data, depth, limit, value, message in (
+                ("shared-cell", repeated, 1, "MAX_CELL_TEXT_BYTES", 8, "cell text"),
+                ("shared-total", repeated, 1, "MAX_LOGICAL_TEXT_BYTES", 24, "cumulative logical text"),
+                ("composite-cell", grouped, 2, "MAX_CELL_TEXT_BYTES", 7, "cell text"),
+                ("expanded-group", grouped, 2, "MAX_LOGICAL_TEXT_BYTES", 20, "cumulative logical text")):
+            path = self.root / (name + ".xlsx")
+            path.write_bytes(data)
+            with self.subTest(name=name), patch("incoming_inspection.xlsx." + limit, value):
+                with self.assertRaisesRegex(ValueError, message):
+                    read_worksheet(data, header_depth=depth)
+                with self.assertRaisesRegex(ValueError, message):
+                    load_measurement_sample(path, header_depth=depth)
+
+    def test_review_counts_inherited_context_in_the_logical_text_budget(self):
+        headers = dict(zip("ABCDEFG", "prlcsvu"))
+        rows = {1: headers, 2: dict(zip("ABCDEFG", ["abcdefghij", "B", "L", "F", "1", "1", "mm"]))}
+        for n in (3, 4, 5):
+            rows[n] = dict(zip("BCDEFG", ["B", "L", "F", str(n), "1", "mm"]))
+        data = make_workbook([("Data", rows, ["A2:A5"])])
+        fields = ("part", "revision", "lot", "characteristic", "sample", "value", "unit")
+        mapping = json.dumps(dict(zip(fields, headers.values()))).encode()
+        with patch("incoming_inspection.xlsx.MAX_LOGICAL_TEXT_BYTES", 65):
+            self.assertEqual(len(read_worksheet(data).rows), 4)
+            with self.assertRaisesRegex(ValueError, "cumulative logical text"):
+                load_workbook_measurements(data, mapping)
 
 
 if __name__ == "__main__":

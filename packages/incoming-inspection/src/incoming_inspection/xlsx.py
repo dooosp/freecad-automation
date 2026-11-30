@@ -20,6 +20,8 @@ MAX_ARCHIVE = 32 * 1024 * 1024
 MAX_UNPACKED = 64 * 1024 * 1024
 MAX_PART = 16 * 1024 * 1024
 MAX_CELLS = 250_000
+MAX_CELL_TEXT_BYTES = 128 * 1024
+MAX_LOGICAL_TEXT_BYTES = 16 * 1024 * 1024
 MAX_ROW = 1_048_576
 MAX_COL = 16_384
 MAX_HEADER_DEPTH = 10
@@ -153,6 +155,38 @@ def _worksheet(archive, sheet):
     return sheet, sheets[sheet], rels
 
 
+def _text_size(text):
+    if len(text) <= MAX_CELL_TEXT_BYTES:
+        size = len(text.encode("utf-8"))
+        if size <= MAX_CELL_TEXT_BYTES:
+            return size
+    raise ValueError(f"XLSX cell text exceeds {MAX_CELL_TEXT_BYTES} UTF-8 bytes")
+
+
+def _join_text(parts, separator=""):
+    size = (len(parts) - 1) * len(separator.encode("utf-8")) if parts else 0
+    for part in parts:
+        size += _text_size(part)
+        if size > MAX_CELL_TEXT_BYTES:
+            raise ValueError(f"XLSX cell text exceeds {MAX_CELL_TEXT_BYTES} UTF-8 bytes")
+    return separator.join(parts), size
+
+
+class _TextBudget:
+    """Count logical UTF-8 bytes each time a cell, derived heading or merged value is consumed."""
+
+    def __init__(self):
+        self.remaining = MAX_LOGICAL_TEXT_BYTES
+        self.shared = {}
+
+    def consume(self, text, size=None):
+        size = _text_size(text) if size is None else size
+        if size > self.remaining:
+            raise ValueError(f"XLSX cumulative logical text exceeds {MAX_LOGICAL_TEXT_BYTES} UTF-8 bytes")
+        self.remaining -= size
+        return text
+
+
 def _rich_text(element):
     if element is None:
         raise ValueError("missing XLSX string")
@@ -162,7 +196,7 @@ def _rich_text(element):
             parts.append(child.text or "")
         elif child.tag == MAIN + "r":
             parts.append(child.findtext(MAIN + "t", ""))
-    return "".join(parts)
+    return _join_text(parts)
 
 
 def _numeric_styles(archive, rels):
@@ -192,7 +226,7 @@ def _numeric_styles(archive, rels):
     return plain or [True]
 
 
-def _value(cell, strings, styles):
+def _value(cell, strings, styles, budget):
     ref = cell.get("r")
     kind = cell.get("t", "n")
     raw = cell.findtext(MAIN + "v", "")
@@ -201,15 +235,19 @@ def _value(cell, strings, styles):
     if cell.find(MAIN + "f") is not None:
         raise ValueError(f"formula in XLSX cell {ref}; provide stored measurements")
     if kind == "inlineStr":
-        return _rich_text(cell.find(MAIN + "is"))
+        return budget.consume(*_rich_text(cell.find(MAIN + "is")))
     if kind == "s":
         if not re.fullmatch(r"[0-9]{1,7}", raw) or int(raw) >= len(strings):
             raise ValueError(f"invalid shared string index in {ref}")
-        return _rich_text(strings[int(raw)])
+        index = int(raw)
+        if index not in budget.shared:
+            budget.shared[index] = _rich_text(strings[index])
+        return budget.consume(*budget.shared[index])
     if kind == "str":
-        return raw
+        return budget.consume(raw)
     if kind != "n":
         raise ValueError(f"unsupported XLSX cell type {kind!r} at {ref}")
+    raw = budget.consume(raw)
     if raw:
         style = cell.get("s", "0")
         if (not re.fullmatch(r"[0-9]{1,7}", style) or int(style) >= len(styles) or not styles[int(style)]
@@ -218,7 +256,7 @@ def _value(cell, strings, styles):
     return raw
 
 
-def _sheet_rows(archive, part, strings, styles, first, depth, sample):
+def _sheet_rows(archive, part, strings, styles, first, depth, sample, budget):
     rows, ranges = {}, []
     table_ids = []
     end_header = first + depth - 1
@@ -260,7 +298,7 @@ def _sheet_rows(archive, part, strings, styles, first, depth, sample):
                     if number < first and cell.find(MAIN + "f") is None:
                         values[col] = cell
                     else:
-                        values[col] = _value(cell, strings, styles)
+                        values[col] = _value(cell, strings, styles, budget)
                 if number < first and values:
                     rows[number] = values
                 elif any(str(v).strip() for v in values.values()):
@@ -286,6 +324,7 @@ class Worksheet:
     headers: list
     rows: list
     selection: dict
+    budget: _TextBudget
 
 
 def merged_context(selection, row_numbers):
@@ -314,7 +353,7 @@ def merged_context(selection, row_numbers):
     return origins
 
 
-def _table(raw, ranges, sheet, part, first, depth, strings, styles):
+def _table(raw, ranges, sheet, part, first, depth, strings, styles, budget):
     end = first + depth - 1
     last = max(max(raw, default=end), end)
     anchors, used_ranges = {}, []
@@ -344,15 +383,21 @@ def _table(raw, ranges, sheet, part, first, depth, strings, styles):
         labels, previous = [], None
         for row in range(first, end + 1):
             origin = anchors.get((row, col), (row, col))
+            if origin == previous:
+                continue
             val = raw.get(origin[0], {}).get(origin[1], "")
             if isinstance(val, ET.Element):
-                val = _value(val, strings, styles)
-            if val.strip() and origin != previous:
-                labels.append(val.strip())
+                val = _value(val, strings, styles, budget)
+                raw[origin[0]][origin[1]] = val
+            if origin != (row, col):
+                budget.consume(val)
+            label = val.strip()
+            if label:
+                labels.append(label)
             previous = origin
         if labels:
             columns.append(col)
-            headers.append(" / ".join(labels))
+            headers.append(budget.consume(*_join_text(labels, " / ")))
     if not headers or len(set(headers)) != len(headers):
         raise ValueError("empty or ambiguous XLSX headers; select the header row and depth")
     active = set(columns)
@@ -368,7 +413,7 @@ def _table(raw, ranges, sheet, part, first, depth, strings, styles):
         rows.append((number, cells))
     selection = {"sheet": sheet, "part": part, "header_row": first, "header_depth": depth,
                  "columns": [column_name(col) for col in columns], "merged_ranges": used_ranges}
-    return Worksheet(headers, rows, selection)
+    return Worksheet(headers, rows, selection, budget)
 
 
 def read_worksheet(data, *, sheet=None, header_row=None, header_depth=None, sample=False):
@@ -389,7 +434,8 @@ def read_worksheet(data, *, sheet=None, header_row=None, header_depth=None, samp
             shared = _single_part(rels, "sharedStrings")
             strings = ET.fromstring(_xml(archive, shared)).findall(MAIN + "si") if shared else []
             styles = _numeric_styles(archive, rels)
-            rows, ranges = _sheet_rows(archive, part, strings, styles, first, depth, sample)
-            return _table(rows, ranges, selected, part, first, depth, strings, styles)
+            budget = _TextBudget()
+            rows, ranges = _sheet_rows(archive, part, strings, styles, first, depth, sample, budget)
+            return _table(rows, ranges, selected, part, first, depth, strings, styles, budget)
     except (BadZipFile, DeflateError, EOFError, KeyError, ET.ParseError, RuntimeError, OverflowError) as error:
         raise ValueError(f"invalid or unsupported XLSX: {error}") from error

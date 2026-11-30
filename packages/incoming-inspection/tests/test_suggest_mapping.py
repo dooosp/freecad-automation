@@ -274,3 +274,32 @@ class SuggestTests(unittest.TestCase):
             self.assertEqual(variants["string"]["enum"], headers)
             self.assertEqual(resolve(variants["array"]["items"])["enum"], headers)
         self.assertIn('"part":', request["messages"][0]["content"])
+
+    def test_sole_worksheet_draft_binds_actual_name_and_accepts_equivalent_explicit_selection(self):
+        from xlsx_fixture import make_workbook
+        with (FIXTURES / "first.csv").open(encoding="utf-8-sig", newline="") as stream:
+            rows = {n: dict(zip("ABCDEFGHIJ", cells)) for n, cells in enumerate(csv.reader(stream), 1)}
+        workbook = self.workspace / "supplier.xlsx"
+        workbook.write_bytes(make_workbook([("Incoming A", rows, [])]))
+        self.suggest(workbook)
+        self.assertEqual(json.loads(self.draft.read_bytes())["source"]["sheet"], "Incoming A")
+        confirm = ["confirm-mapping", "--measurements", workbook, "--draft", self.draft, "--confirm", "--out"]
+        self.cli(*confirm, self.mapping, "--sheet", "Incoming A")
+        renamed_output = self.workspace / "renamed.json"
+        workbook.write_bytes(make_workbook([("Incoming B", rows, [])]))
+        self.assertIn("worksheet selection changed", self.cli(*confirm, renamed_output, ok=False).stderr)
+        self.assertFalse(renamed_output.exists())
+        self.assertEqual(len(self.server.calls), 1)
+
+    def test_csv_confirmation_preserves_suffix_independent_layout_identity(self):
+        text = self.workspace / "measurements.txt"
+        no_extension = self.workspace / "measurements"
+        data = (FIXTURES / "first.csv").read_bytes()
+        text.write_bytes(data)
+        no_extension.write_bytes(data)
+        self.suggest(text)
+        source = json.loads(self.draft.read_bytes())["source"]
+        self.assertEqual((source["format"], source["sheet"]), ("csv", None))
+        self.cli("confirm-mapping", "--measurements", no_extension, "--draft", self.draft, "--confirm",
+                 "--out", self.mapping)
+        self.assertEqual(json.loads(self.mapping.read_bytes()), json.loads((FIXTURES / "supplier-a.json").read_bytes()))

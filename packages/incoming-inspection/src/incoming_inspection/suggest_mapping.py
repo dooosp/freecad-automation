@@ -153,13 +153,8 @@ def _save(path, document):
 
 
 def _sample(args):
-    headers, rows = ingest.load_measurement_sample(
+    return ingest.load_mapping_sample(
         args.measurements, sheet=args.sheet, header_row=args.header_row, header_depth=args.header_depth)
-    file_format = "xlsx" if args.measurements.suffix.lower() == ".xlsx" else "csv"
-    selection = {"format": file_format, "sheet": args.sheet,
-                 "header_row": args.header_row or 1, "header_depth": args.header_depth or 1,
-                 "headers": headers}
-    return selection, rows
 
 
 def _suggest(args):

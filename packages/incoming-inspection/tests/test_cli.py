@@ -11,6 +11,22 @@ FIXTURES = Path(__file__).parent / "fixtures"
 
 
 class CliTests(unittest.TestCase):
+    def test_csv_bytes_keep_their_original_review_with_arbitrary_text_filenames(self):
+        expected = self.review("original")
+        data = (FIXTURES / "first.csv").read_bytes()
+        for index, name in enumerate(("readings.txt", "readings", "readings.export")):
+            with self.subTest(name=name):
+                source = self.workspace / name
+                source.write_bytes(data)
+                out = self.review(f"copy-{index}", csv=source)
+                for rel in ("review.json", "review.html", "inputs/measurements.csv"):
+                    self.assertEqual((out / rel).read_bytes(), (expected / rel).read_bytes())
+        for suffix in (".xls", ".XLSM", ".ods"):
+            source = self.workspace / ("unsupported" + suffix)
+            source.write_bytes(data)
+            output = self.review("rejected", csv=source, success=False)
+            self.assertFalse(output.exists())
+
     def setUp(self):
         workspace = tempfile.TemporaryDirectory()
         self.addCleanup(workspace.cleanup)

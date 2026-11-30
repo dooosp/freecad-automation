@@ -209,7 +209,7 @@ def load_workbook_measurements(data, mapping_data, **selection):
             if donor is not None:
                 if donor not in source:
                     raise ValueError(f"missing merged anchor for {field} at worksheet row {number}")
-                values[index] = source[donor][index]
+                values[index] = table.budget.consume(source[donor][index])
                 inherited[column] = column + str(donor)
         row = _mapped_row(number, raw, values, indexes, unit)
         if inherited:
@@ -222,8 +222,9 @@ def is_workbook(path, *, sheet=None, header_row=None, header_depth=None):
     suffix = Path(path).suffix.lower()
     if suffix == ".xlsx":
         return True
-    if suffix not in {"", ".csv"}:
-        raise ValueError("unsupported measurements format; use CSV or .xlsx")
+    if suffix in {".xls", ".xlsb", ".xlsm", ".xlt", ".xltm", ".xltx", ".xlam",
+                  ".ods", ".ots", ".fods", ".numbers", ".gnumeric"}:
+        raise ValueError(f"unsupported spreadsheet format {suffix}; export to CSV or .xlsx")
     if any(option is not None for option in (sheet, header_row, header_depth)):
         raise ValueError("sheet and header options are only available for .xlsx")
     return False
@@ -237,12 +238,13 @@ def read_workbook_bytes(path):
     return data
 
 
-def load_measurement_sample(path, *, sheet=None, header_row=None, header_depth=None):
-    """One header plus up to nine raw records; reserve the physical header band within the ten-row cap."""
+def load_mapping_sample(path, *, sheet=None, header_row=None, header_depth=None):
+    """Read one bounded sample and bind it to the effective input layout selected by the reader."""
     options = dict(sheet=sheet, header_row=header_row, header_depth=header_depth)
     if is_workbook(path, **options):
         table = read_worksheet(read_workbook_bytes(path), sample=True, **options)
-        return table.headers, [cells for _, cells in table.rows]
+        selected = {k: table.selection[k] for k in ("sheet", "header_row", "header_depth")}
+        return {"format": "xlsx", **selected, "headers": table.headers}, [cells for _, cells in table.rows]
     try:
         with Path(path).open(encoding="utf-8-sig", newline="") as stream:
             reader = csv.reader(stream, strict=True)
@@ -251,6 +253,13 @@ def load_measurement_sample(path, *, sheet=None, header_row=None, header_depth=N
             sample = list(islice((row for row in reader if row), 9))
             if any(len(cells) != len(headings) for cells in sample):
                 raise ValueError("invalid CSV row width in mapping sample")
-            return headings, sample
+            source = {"format": "csv", "sheet": None, "header_row": 1, "header_depth": 1, "headers": headings}
+            return source, sample
     except (UnicodeError, csv.Error) as error:
         raise ValueError(f"invalid UTF-8 CSV sample: {error}") from error
+
+
+def load_measurement_sample(path, *, sheet=None, header_row=None, header_depth=None):
+    """Return the effective headers and up to nine data rows."""
+    source, rows = load_mapping_sample(path, sheet=sheet, header_row=header_row, header_depth=header_depth)
+    return source["headers"], rows
