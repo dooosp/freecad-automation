@@ -71,6 +71,8 @@ See [command lifecycle](./command-lifecycle.md) and [product workflows](./produc
 - `inspection-evidence-regenerate-readiness`
 - `inspection-evidence-promotion-dry-run`
 - `inspection-plan`
+- `export-inspection-requirements` (beta, CLI only)
+- `annotate-inspection-svg` (beta, CLI only)
 - `manufacturing-action-dataset`
 - `inspection-plan-release-record`
 - `inspection-result-normalize`

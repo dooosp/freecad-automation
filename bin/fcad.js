@@ -5,6 +5,7 @@ import { resolve, join, dirname, extname, parse, sep } from 'node:path';
 import { existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { writeRetrofitReport } from '../src/cli/retrofit-check.js';
+import { runAnnotateInspectionSvg, runExportInspectionRequirements } from '../src/cli/inspection-bridge.js';
 import {
   buildArtifactManifest,
   createManifestPath,
@@ -1137,6 +1138,8 @@ const CLI_COMMAND_HANDLERS = Object.freeze({
   'stabilization-review': cmdStabilizationReview,
   'generate-standard-docs': cmdGenerateStandardDocs,
   'inspection-plan': cmdInspectionPlan,
+  'export-inspection-requirements': runExportInspectionRequirements,
+  'annotate-inspection-svg': runAnnotateInspectionSvg,
   'manufacturing-action-dataset': cmdManufacturingActionDataset,
   'inspection-plan-release-record': cmdInspectionPlanReleaseRecord,
   'inspection-result-normalize': cmdInspectionResultNormalize,

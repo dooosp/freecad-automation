@@ -161,6 +161,16 @@ assert.doesNotMatch(defaultHelp, /fcad retrofit-check/);
 assert.match(allHelp, /fcad retrofit-check <case\.json> --out <report\.json>/);
 assert.equal(LOCAL_API_JOB_COMMANDS.includes('retrofit-check'), false);
 assert.equal(STUDIO_JOB_COMMANDS.includes('retrofit-check'), false);
+for (const name of ['export-inspection-requirements', 'annotate-inspection-svg']) {
+  const entry = commandManifest.find((command) => command.name === name);
+  assert.ok(entry, name);
+  assert.equal(entry.lifecycle, 'beta');
+  assert.equal(entry.defaultHelpVisible, false);
+  assert.equal(PLAIN_PYTHON_COMMANDS.includes(name), true);
+  assert.equal(LOCAL_API_JOB_COMMANDS.includes(name), false);
+  assert.equal(STUDIO_JOB_COMMANDS.includes(name), false);
+  assert.ok(renderCommandUsage(name).includes(`fcad ${name}`));
+}
 assert.equal(PLAIN_PYTHON_COMMANDS.includes('serve'), true);
 assert.equal(PLAIN_PYTHON_COMMANDS.includes('closeout-package'), true);
 assert.equal(PLAIN_PYTHON_COMMANDS.includes('evidence-readiness-audit'), true);

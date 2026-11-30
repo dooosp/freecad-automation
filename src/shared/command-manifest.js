@@ -670,6 +670,28 @@ const RAW_COMMAND_MANIFEST = Object.freeze([
     }),
   }),
   Object.freeze({
+    name: 'export-inspection-requirements',
+    helpSection: 'plain-python-node',
+    helpEntries: Object.freeze([
+      Object.freeze({
+        usage: 'fcad export-inspection-requirements --config <config.toml|json> --drawing-intent <intent.json> --feature-catalog <features.json> --traceability <traceability.json> --samples <S1,S2,...> --out-dir <dir> [--svg <drawing.svg>] [--manifest <drawing_manifest.json>]',
+        summary: 'Export purchaser limits and their drawing references for supplier inspection',
+      }),
+    ]),
+    runtime: Object.freeze({ classification: 'plain-python-node', requiresFreecadRuntime: false, note: 'Consumes artifacts from an existing drawing run.' }),
+  }),
+  Object.freeze({
+    name: 'annotate-inspection-svg',
+    helpSection: 'plain-python-node',
+    helpEntries: Object.freeze([
+      Object.freeze({
+        usage: 'fcad annotate-inspection-svg --svg <drawing.svg> --bridge <traceability_bridge.json> --review <review.json> --out <annotated.svg> [--highlight-pass]',
+        summary: 'Display per-sample inspection results on a copy of their verified drawing sheet',
+      }),
+    ]),
+    runtime: Object.freeze({ classification: 'plain-python-node', requiresFreecadRuntime: false, note: 'Consumes the saved drawing and a completed offline inspection review.' }),
+  }),
+  Object.freeze({
     name: 'manufacturing-action-dataset',
     helpSection: 'plain-python-node',
     helpEntries: Object.freeze([
@@ -958,6 +980,8 @@ const COMMAND_LIFECYCLE_METADATA = Object.freeze({
   create: stable('review', { defaultHelpVisible: true, defaultHelpOrder: 20, safetyBoundary: 'Generates model artifacts; quality output is software analysis, not inspection evidence.' }),
   draw: stable('review', { defaultHelpVisible: true, defaultHelpOrder: 30, safetyBoundary: 'Generates drawing artifacts; drawing QA is not physical inspection evidence.' }),
   inspect: stable('review', { defaultHelpVisible: true, defaultHelpOrder: 40, safetyBoundary: 'Inspects supplied CAD and writes optional manifests without changing canonical readiness.' }),
+  'export-inspection-requirements': beta('compare-plan', { safetyBoundary: 'Exports inspection specifications from explicitly toleranced dimensions. Inspection evidence requires measurements.' }),
+  'annotate-inspection-svg': beta('receive-results', { safetyBoundary: 'Color marks summarize the buyer’s review. Human approval governs disposition and release.' }),
   'retrofit-check': experimental('engineering', {
     safetyBoundary: 'Checks supplied STEP placements for geometric fit. Physical inspection and installation approval require separate evidence.',
   }),

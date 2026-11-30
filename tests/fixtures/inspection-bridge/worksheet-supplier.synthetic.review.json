@@ -1,0 +1,246 @@
+{
+  "schema_version": 1,
+  "rule_version": "1.0.0",
+  "identity": {
+    "part": "Board",
+    "revision": "A",
+    "lot": "A001",
+    "supplier": "Synthetic works"
+  },
+  "supplier_source": "xlsx",
+  "inputs": {
+    "requirements": {
+      "sha256": "215978d9f52cf0bd510b78053494775328587cfbacb837ea601cd42779880148",
+      "path": "inputs/requirements.json"
+    },
+    "mapping": {
+      "sha256": "b1235096587e38dd79cf748b74dd1b74f32aefe4f20c363ed3a91c941639ba0b",
+      "path": "inputs/mapping.json"
+    },
+    "measurements": {
+      "sha256": "4529a51a073cedf34e7af4f68e371cbfb2ef9d04c3af0d25a78416d552d0c5ba",
+      "path": "inputs/measurements.xlsx"
+    }
+  },
+  "requirements": {
+    "part": "Board",
+    "revision": "A",
+    "characteristics": [
+      {
+        "id": "height",
+        "drawing_ref": "Board · front · height",
+        "unit": "mm",
+        "lower": "7.95",
+        "upper": "8.05",
+        "samples": [
+          "S1",
+          "S2",
+          "S3",
+          "S4",
+          "S5"
+        ]
+      },
+      {
+        "id": "unbound",
+        "drawing_ref": "Gap <&>",
+        "unit": "mm",
+        "lower": "9",
+        "upper": "11",
+        "samples": [
+          "Q1"
+        ]
+      }
+    ]
+  },
+  "source": {
+    "headers": [
+      "part",
+      "revision",
+      "lot",
+      "sample",
+      "characteristic",
+      "value",
+      "unit",
+      "supplier",
+      "supplier_result"
+    ],
+    "rows": [
+      {
+        "row": 3,
+        "cells": [
+          "Board",
+          "A",
+          "A001",
+          "S1",
+          "height",
+          "8.00",
+          "mm",
+          "Synthetic works",
+          "pass"
+        ]
+      },
+      {
+        "row": 4,
+        "cells": [
+          "",
+          "A",
+          "A001",
+          "S2",
+          "height",
+          "8.12",
+          "mm",
+          "Synthetic works",
+          "pass"
+        ],
+        "merged_from": {
+          "A": "A3"
+        }
+      }
+    ],
+    "worksheet": {
+      "sheet": "Readings",
+      "part": "xl/worksheets/sheet1.xml",
+      "header_row": 2,
+      "header_depth": 1,
+      "columns": [
+        "A",
+        "B",
+        "C",
+        "D",
+        "E",
+        "F",
+        "G",
+        "H",
+        "I"
+      ],
+      "merged_ranges": [
+        "A3:A4"
+      ],
+      "mapped_columns": {
+        "part": "A",
+        "revision": "B",
+        "lot": "C",
+        "sample": "D",
+        "characteristic": "E",
+        "value": "F",
+        "unit": "G",
+        "supplier": "H",
+        "supplier_result": "I"
+      }
+    }
+  },
+  "results": [
+    {
+      "characteristic": "height",
+      "sample": "S1",
+      "drawing_ref": "Board · front · height",
+      "unit": "mm",
+      "lower": "7.95",
+      "upper": "8.05",
+      "measured_value": "8.00",
+      "measured_unit": "mm",
+      "measured_mm": "8",
+      "deviation_mm": null,
+      "supplier_result": "pass",
+      "computed_result": "in_tolerance",
+      "reasons": [],
+      "source_rows": [
+        3
+      ]
+    },
+    {
+      "characteristic": "height",
+      "sample": "S2",
+      "drawing_ref": "Board · front · height",
+      "unit": "mm",
+      "lower": "7.95",
+      "upper": "8.05",
+      "measured_value": "8.12",
+      "measured_unit": "mm",
+      "measured_mm": "8.12",
+      "deviation_mm": "0.07",
+      "supplier_result": "pass",
+      "computed_result": "out_of_tolerance",
+      "reasons": [
+        "above_upper_limit",
+        "supplier_result_mismatch"
+      ],
+      "source_rows": [
+        4
+      ]
+    },
+    {
+      "characteristic": "height",
+      "sample": "S3",
+      "drawing_ref": "Board · front · height",
+      "unit": "mm",
+      "lower": "7.95",
+      "upper": "8.05",
+      "measured_value": null,
+      "measured_unit": null,
+      "measured_mm": null,
+      "deviation_mm": null,
+      "supplier_result": null,
+      "computed_result": "missing",
+      "reasons": [
+        "missing_measurement"
+      ],
+      "source_rows": []
+    },
+    {
+      "characteristic": "height",
+      "sample": "S4",
+      "drawing_ref": "Board · front · height",
+      "unit": "mm",
+      "lower": "7.95",
+      "upper": "8.05",
+      "measured_value": null,
+      "measured_unit": null,
+      "measured_mm": null,
+      "deviation_mm": null,
+      "supplier_result": null,
+      "computed_result": "missing",
+      "reasons": [
+        "missing_measurement"
+      ],
+      "source_rows": []
+    },
+    {
+      "characteristic": "height",
+      "sample": "S5",
+      "drawing_ref": "Board · front · height",
+      "unit": "mm",
+      "lower": "7.95",
+      "upper": "8.05",
+      "measured_value": null,
+      "measured_unit": null,
+      "measured_mm": null,
+      "deviation_mm": null,
+      "supplier_result": null,
+      "computed_result": "missing",
+      "reasons": [
+        "missing_measurement"
+      ],
+      "source_rows": []
+    },
+    {
+      "characteristic": "unbound",
+      "sample": "Q1",
+      "drawing_ref": "Gap <&>",
+      "unit": "mm",
+      "lower": "9",
+      "upper": "11",
+      "measured_value": null,
+      "measured_unit": null,
+      "measured_mm": null,
+      "deviation_mm": null,
+      "supplier_result": null,
+      "computed_result": "missing",
+      "reasons": [
+        "missing_measurement"
+      ],
+      "source_rows": []
+    }
+  ],
+  "unmatched_rows": []
+}
