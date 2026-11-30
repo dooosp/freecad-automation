@@ -60,6 +60,8 @@ async function fixture(t) {
 
 test('renders review v1 discrepancies, missing and unevaluable samples, and unmatched source rows', async (t) => {
   const f = await fixture(t);
+  f.bridge.unresolved_dimensions.push({ id: 'width', name: 'Plate width', reason: 'no_source_critical_tolerance' });
+  await writeJson(f.bridgePath, f.bridge);
   const { svgPath, reportPath } = await f.annotate();
   const annotated = await readFile(svgPath, 'utf8'), html = await readFile(reportPath, 'utf8');
   assert.equal(svgPath, f.outPath);
@@ -69,6 +71,8 @@ test('renders review v1 discrepancies, missing and unevaluable samples, and unma
   assert.match(annotated, /DISCREPANCY · S3/);
   assert.match(annotated, /MISSING · S4/);
   assert.match(annotated, /UNDETERMINED · S5/);
+  assert.match(annotated, /No inspection limit · width/);
+  assert.match(html, /<td>width<\/td><td>—<\/td><td>NO INSPECTION LIMIT<\/td><td>—<\/td>/);
   assert.match(annotated, /stroke-dasharray/);
   assert.doesNotMatch(annotated, /PASS · S1/);
   assert.match(annotated, /OTHER&lt;&amp;&gt;/);

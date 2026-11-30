@@ -120,7 +120,7 @@ def draw_overlay(svg, bridge, review, highlight_pass):
     for row in review["unmatched_rows"]:
         panel_text(f"Unmatched row {row['row']} · {row['characteristic']} · {row['sample']}", color=COLORS["amber"])
     for dim in bridge["unresolved_dimensions"]:
-        panel_text(f"Outside specification · {dim['id']} · {dim['reason']}", color=COLORS["amber"])
+        panel_text(f"No inspection limit · {dim['id']} · {dim['reason']}", color=COLORS["amber"])
     if not highlight_pass:
         panel_text("Passing samples are listed in report.html.")
     full_height = max(height, y + 5)
@@ -153,7 +153,7 @@ def render_html(filename, review, bridge, locations):
         records.append(row([item["characteristic"], item["sample"], "UNMATCHED", "—", "—",
                             ", ".join(item["reasons"]), source_ref(item["row"]), "—", "No verified SVG location"]))
     for item in bridge["unresolved_dimensions"]:
-        records.append(row([item["id"], "—", "OUTSIDE SPECIFICATION", "—", "—", item["reason"], "—", item["name"], "—"]))
+        records.append(row([item["id"], "—", "NO INSPECTION LIMIT", "—", "—", item["reason"], "—", item["name"], "—"]))
     heading = " · ".join(esc(identity[key]) for key in ("part", "revision", "lot", "supplier"))
     src = esc(quote(filename, safe=""))
     headers = ("Characteristic", "Sample", "Annotation", "Buyer result", "Measured", "Reasons", "Source row", "Drawing reference", "Location")
