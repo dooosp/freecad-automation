@@ -251,3 +251,26 @@ class SuggestTests(unittest.TestCase):
         self.suggest(ok=False)
         self.assertEqual(len(self.server.calls), 1)
         self.assertFalse(self.draft.exists())
+
+    def test_model_schema_requires_canonical_keys_and_limits_values_to_input_headers(self):
+        self.suggest()
+        _, request, _ = self.server.calls[0]
+        form = request["response_format"]
+        self.assertEqual(form["type"], "json_schema")
+        self.assertIs(form["json_schema"]["strict"], True)
+        schema = form["json_schema"]["schema"]
+        fields = {"part", "revision", "lot", "sample", "characteristic", "value", "unit", "supplier", "supplier_result"}
+        self.assertEqual(set(schema["properties"]), fields)
+        self.assertEqual(set(schema["required"]), fields)
+        self.assertIs(schema["additionalProperties"], False)
+        headers = json.loads(request["messages"][1]["content"])["headers"]
+        def resolve(node):
+            if "$ref" in node:
+                return schema["$defs"][node["$ref"].rsplit("/", 1)[1]]
+            return node
+        for prop in schema["properties"].values():
+            variants = {resolve(x)["type"]: resolve(x) for x in resolve(prop)["anyOf"]}
+            self.assertEqual(set(variants), {"string", "array", "null"})
+            self.assertEqual(variants["string"]["enum"], headers)
+            self.assertEqual(resolve(variants["array"]["items"])["enum"], headers)
+        self.assertIn('"part":', request["messages"][0]["content"])
