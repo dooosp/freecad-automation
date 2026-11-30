@@ -2,7 +2,7 @@
 
 from collections import Counter
 from html import escape
-from .xlsx import coordinate
+from .worksheet_evidence import coordinate
 
 
 STATUSES = {

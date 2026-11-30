@@ -3,12 +3,13 @@
 import io
 import posixpath
 import re
-from bisect import bisect_right
 from zlib import error as DeflateError
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 from xml.etree import ElementTree as ET
 from zipfile import BadZipFile, ZipFile
+
+from .worksheet_evidence import MAX_CELLS, MAX_HEADER_DEPTH, MAX_ROW, column_name, coordinate, rectangle
 
 
 MAIN = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
@@ -19,47 +20,10 @@ WORKBOOK_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.she
 MAX_ARCHIVE = 32 * 1024 * 1024
 MAX_UNPACKED = 64 * 1024 * 1024
 MAX_PART = 16 * 1024 * 1024
-MAX_CELLS = 250_000
 MAX_CELL_TEXT_BYTES = 128 * 1024
 MAX_LOGICAL_TEXT_BYTES = 16 * 1024 * 1024
-MAX_ROW = 1_048_576
-MAX_COL = 16_384
-MAX_HEADER_DEPTH = 10
-A1 = re.compile(r"([A-Z]{1,3})([1-9][0-9]{0,6})\Z")
 NUMBER = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[Ee][+-]?[0-9]+)?\Z")
 PLAIN_FORMAT = re.compile(r"(?:#,##)?0(?:\.[0#]+)?(?:[Ee][+-]0+)?\Z")
-
-
-def coordinate(ref):
-    match = A1.fullmatch(ref or "")
-    if not match:
-        raise ValueError(f"invalid XLSX cell reference {ref!r}")
-    letters, digits = match.groups()
-    col = 0
-    for char in letters:
-        col = col * 26 + ord(char) - 64
-    row = int(digits)
-    if row > MAX_ROW or col > MAX_COL:
-        raise ValueError(f"XLSX cell outside worksheet bounds: {ref}")
-    return row, col
-
-
-def column_name(col):
-    letters = ""
-    while col:
-        col, offset = divmod(col - 1, 26)
-        letters = chr(65 + offset) + letters
-    return letters
-
-
-def rectangle(ref):
-    ends = ref.split(":")
-    if len(ends) != 2:
-        raise ValueError(f"invalid merged range {ref!r}")
-    first, last = map(coordinate, ends)
-    if last[0] < first[0] or last[1] < first[1]:
-        raise ValueError(f"reversed merged range {ref}")
-    return first, last
 
 
 def _xml(archive, name):
@@ -325,32 +289,6 @@ class Worksheet:
     rows: list
     selection: dict
     budget: _TextBudget
-
-
-def merged_context(selection, row_numbers):
-    """Bind each mapped merged data cell to its physical donor. Measurements cannot be shared."""
-    numbers = sorted(row_numbers)
-    fields = {coordinate(label + "1")[1]: field for field, label in selection["mapped_columns"].items()}
-    first_data = selection["header_row"] + selection["header_depth"]
-    origins = {}
-    for region in selection["merged_ranges"]:
-        (start, left), (stop, right) = rectangle(region)
-        if start < first_data <= stop:
-            raise ValueError(f"merged range {region} crosses from headers into measurements")
-        if start < first_data:
-            continue
-        affected = [field for col, field in fields.items() if left <= col <= right]
-        if not affected:
-            continue
-        if left != right or (stop != start and any(field in {"value", "supplier_result"} for field in affected)):
-            raise ValueError(f"ambiguous merged measurement or mapped columns in {region}")
-        label = column_name(left)
-        for index in range(bisect_right(numbers, start), bisect_right(numbers, stop)):
-            key = numbers[index], label
-            if key in origins or len(origins) >= MAX_CELLS:
-                raise ValueError("overlapping or oversized worksheet merge evidence")
-            origins[key] = start
-    return origins
 
 
 def _table(raw, ranges, sheet, part, first, depth, strings, styles, budget):

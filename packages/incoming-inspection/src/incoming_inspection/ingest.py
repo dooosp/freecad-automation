@@ -9,7 +9,8 @@ import re
 from itertools import islice
 from pathlib import Path
 
-from .xlsx import MAX_ARCHIVE, merged_context, read_worksheet
+from .worksheet_evidence import merged_context
+from .xlsx import MAX_ARCHIVE, read_worksheet
 from decimal import Decimal, InvalidOperation
 
 
