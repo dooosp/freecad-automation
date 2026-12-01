@@ -27,6 +27,8 @@
     "mfg-agent": "./bin/fcad.js"
   },
   "scripts": {
+    "setup:studio": "npm ci && uv sync --project packages/vision-inspection --locked --all-groups && npm --prefix packages/vision-inspection/web ci && npm --prefix packages/vision-inspection/web run build",
+    "test:studio-vision": "node --test tests/vision-cad-transfer.test.js && node tests/studio-vision.test.js",
     "check:runtime": "node scripts/check-runtime.js",
     "check:source-hygiene": "node scripts/check-source-tree-hygiene.js",
     "benchmark:studio-preview": "node scripts/studio-preview-benchmark.js",

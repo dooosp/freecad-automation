@@ -16,3 +16,6 @@ local/stage5b-candidate-evidence-inbox/
 # Content-addressed, local-only inspection evidence quarantine.
 # Raw supplier/lab/QA records and mutable onboarding ledgers never enter git.
 local/inspection-evidence-quarantine/
+
+# Private recovery bundles, working-copy snapshots and migration inventories.
+local/repository-recovery/
