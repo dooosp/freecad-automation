@@ -34,7 +34,11 @@ an inspection is a separate import operation.
 
 The part comes from `config.name` and the revision from `config.product.revision`.
 A missing or ambiguous input, changed bytes, or an incomplete identity produces
-HTTP 409. Reading the context and history leaves both stores untouched.
+HTTP 409. New file-backed jobs retain the bytes read at execution. Full-quality
+reports retain the declared input separately from their prepared configuration.
+Older jobs need a verifiable declared input to support history lookup. Report
+rehydration cannot supply design identity. Reading the context and history
+leaves both stores untouched.
 
 The server allocates IDs and internal storage paths. A client-supplied filename
 is display metadata only; it MUST be a basename and MUST NOT select a destination.

@@ -5,8 +5,14 @@ import { REVISION_LINEAGE_MAX_CONFIG_BYTES } from '../../lib/revision-lineage-co
 const identifier = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 
 export async function readVisionInspectionContext(jobStore, job) {
-  if (job.status !== 'succeeded') return null;
-  const inputs = (await jobStore.listArtifacts(job.id)).filter((item) => item.type === 'config.input');
+  if (job.status !== 'succeeded'
+      || job.request?.options?.studio?.config_rehydration === 'readiness_report'
+      || (!job.request?.config && !job.request?.config_path)) return null;
+  const artifacts = await jobStore.listArtifacts(job.id);
+  // Full-quality reports prepare a second configuration for the CAD runtime.
+  const type = job.type === 'report' && job.request.options?.full_quality === true
+    ? 'config.declared' : 'config.input';
+  const inputs = artifacts.filter((item) => item.type === type);
   if (inputs.length !== 1) return null;
   const [input] = inputs;
   if (!input.registered_sha256 || input.registered_size_bytes !== input.current_size_bytes

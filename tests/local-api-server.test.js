@@ -1469,6 +1469,28 @@ try {
   assert.equal(visionBody.config_sha256, visionManifest.artifacts[0].sha256);
   assert.equal(visionBody.vision_api_path, '/api/v1/parts/BRACKET%3A01/revisions/A/cases');
   assertNoLeakedPathStrings(visionBody, [visionInput, tmpRoot]);
+  const derivedJob = await jobStore.createJob({
+    type: 'generate-standard-docs', readiness_report_path: 'report.json',
+    options: { studio: { config_rehydration: 'readiness_report' } },
+  });
+  const derivedInput = await jobStore.writeJobFile(derivedJob.id, 'inputs/rehydrated-config.json',
+    JSON.stringify({ name: 'derived_part', product: { revision: 'A' } }));
+  const derivedManifest = await buildArtifactManifest({
+    projectRoot: ROOT, interface: 'api', command: derivedJob.type, jobType: derivedJob.type,
+    status: 'succeeded', requestId: derivedJob.id,
+    artifacts: [{ type: 'config.input', path: derivedInput, scope: 'internal' }],
+  });
+  await jobStore.completeJob(derivedJob.id, {}, {}, {}, derivedManifest);
+  const derivedResponse = await getVisionContext(derivedJob.id);
+  const wrongRecordPath = jobStore.getJobPaths(derivedJob.id).job;
+  const originalRecord = readFileSync(wrongRecordPath);
+  try {
+    writeFileSync(wrongRecordPath, readFileSync(jobStore.getJobPaths(visionJob.id).job));
+    assert.equal((await getVisionContext(derivedJob.id)).status, 409);
+  } finally {
+    writeFileSync(wrongRecordPath, originalRecord);
+  }
+  assert.equal(derivedResponse.status, 409);
   writeFileSync(visionInput, readFileSync(visionInput, 'utf8').replace('revision = "A"', 'revision = "B"'));
   assert.equal((await getVisionContext(visionJob.id)).status, 409);
   assert.equal((await getVisionContext(configSourceJob.id)).status, 409);

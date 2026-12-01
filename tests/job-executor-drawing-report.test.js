@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { parse } from 'smol-toml';
+import { parse, stringify } from 'smol-toml';
 import { createJobExecutor } from '../src/services/jobs/job-executor.js';
 import { createJobStore } from '../src/services/jobs/job-store.js';
+import { readVisionInspectionContext } from '../src/server/vision-inspection-context.js';
 
 const ROOT = resolve(import.meta.dirname, '..');
 await mkdir(join(ROOT, 'tmp'), { recursive: true });
@@ -67,6 +69,24 @@ try {
   assert.equal((await store.getJob(ordinary.id)).status, 'succeeded');
   assert.equal(drawCalls, 1, 'ordinary report behavior must not gain a drawing generation step');
   assert.equal(reportInput.drawingResult, null);
+
+  const declared = { ...config, product: { ...config.product, revision: 'A' } };
+  for (const [extension, text] of [
+    ['toml', '# source configuration\n' + stringify(declared)],
+    ['json', JSON.stringify(declared, null, 4) + '\n'],
+  ]) {
+    const path = join(temp, 'source.' + extension);
+    await writeFile(path, text);
+    const job = await store.createJob({ type: 'report', config_path: path, options: { include_dfm: false } });
+    await executor.execute(job.id);
+    const completedJob = await store.getJob(job.id);
+    assert.equal(completedJob.status, 'succeeded');
+    await rm(path);
+    const context = await readVisionInspectionContext(store, completedJob);
+    assert.ok(context, 'file-backed reports must retain their declared design after the source is removed');
+    assert.equal(context.config_sha256, createHash('sha256').update(text).digest('hex'));
+    assert.deepEqual(context.part_identity, { part_id: config.name, cad_revision: 'A' });
+  }
 } finally {
   await rm(temp, { recursive: true, force: true });
 }

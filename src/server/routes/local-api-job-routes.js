@@ -265,7 +265,9 @@ export function registerJobRoutes(app, {
       const response = createErrorResponse('job_not_found', ['The tracked job was not found.'], 404);
       return res.status(response.status).json(assertResponse('error', response.body));
     }
-    const context = await readVisionInspectionContext(jobStore, job).catch(() => null);
+    const context = job.id === req.params.id
+      ? await readVisionInspectionContext(jobStore, job).catch(() => null)
+      : null;
     if (!context) {
       const response = createErrorResponse('vision_context_unavailable', [
         'Inspection history requires a completed job with a verified input configuration declaring a part and design revision.',

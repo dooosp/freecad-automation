@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
@@ -6,6 +7,7 @@ import { createJobExecutor, validateJobRequest } from '../src/services/jobs/job-
 import { createJobStore } from '../src/services/jobs/job-store.js';
 import { generateCreateQualityArtifact } from '../src/services/model/create-quality-service.js';
 import { createReportService } from '../src/services/report/report-service.js';
+import { readVisionInspectionContext } from '../src/server/vision-inspection-context.js';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const NAME = 'full_quality_report';
@@ -42,6 +44,7 @@ async function runReport(t, { invalidShape = false, createFailure = false, runti
   await mkdir(ambient);
   const config = {
     name: NAME, shapes: [{ id: 'body', type: 'box', length: 10, width: 10, height: 10 }],
+    product: { revision: 'rev-A' },
     manufacturing: { process: 'machining', material: 'AL6061' },
     drawing: { views: ['front'], scale: '1:2' },
     ...(formats ? { export: { directory: ambient, formats } } : {}),
@@ -121,12 +124,15 @@ async function runReport(t, { invalidShape = false, createFailure = false, runti
   await executor.execute(queued.id);
   assert.deepEqual(config, original, 'caller config must remain unchanged');
   return { job: await store.getJob(queued.id), artifacts: await store.listArtifacts(queued.id),
-    store, executor, calls, createConfig, drawingConfig, reportInput };
+    store, executor, calls, createConfig, drawingConfig, reportInput, originalConfig: original };
 }
 
 test('full report creates and reimports exports, ignores ambient evidence and supplied DFM, and publishes one manifest', async (t) => {
   const result = await runReport(t, { formats: ['brep'], pathInput: true });
   assert.equal(result.job.status, 'succeeded', result.job.error?.message);
+  const context = await readVisionInspectionContext(result.store, result.job);
+  assert.deepEqual(context.part_identity, { part_id: NAME, cad_revision: 'rev-A' });
+  assert.equal(context.config_sha256, createHash('sha256').update(JSON.stringify(result.originalConfig)).digest('hex'));
   assert.ok(result.job.result.create_result, 'full report must run create before report');
   assert.equal(result.job.result.create_result.create_quality.status, 'pass');
   assert.deepEqual(result.createConfig.export.formats, ['brep', 'step', 'stl']);
