@@ -4,10 +4,13 @@ import ast
 import subprocess
 import sys
 import textwrap
+import warnings
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from e1_source_fixture import original_sources, study_fixture_bytes
 
 from manufacturing_vision_studio.e1 import study_artifacts_v2 as artifacts_module
 from manufacturing_vision_studio.e1 import study_retention_v2 as retention_module
@@ -62,11 +65,10 @@ def _complete_repo(
 ) -> Path:
     repo_root = tmp_path / "repo"
     repo_root.mkdir()
-    source_root = PROJECT_ROOT / "src/manufacturing_vision_studio"
-    for source in sorted(source_root.rglob("*.py")):
-        destination = repo_root / source.relative_to(PROJECT_ROOT)
+    for relative in original_sources():
+        destination = repo_root / relative
         destination.parent.mkdir(parents=True, exist_ok=True)
-        destination.write_bytes(source.read_bytes())
+        destination.write_bytes(study_fixture_bytes(relative))
     for relative in protocol.implementation_projection_paths():
         destination = repo_root / relative
         destination.parent.mkdir(parents=True, exist_ok=True)
@@ -75,7 +77,7 @@ def _complete_repo(
         elif Path(relative) == CLI_PATH and not preserve_real_cli:
             destination.write_bytes(SYNTHETIC_CLI)
         else:
-            destination.write_bytes((PROJECT_ROOT / relative).read_bytes())
+            destination.write_bytes(study_fixture_bytes(relative))
     _git(repo_root, "init", "-b", "fixture")
     _git(repo_root, "config", "user.name", "Task 6 Test")
     _git(repo_root, "config", "user.email", "task6@example.invalid")
@@ -99,11 +101,21 @@ def _execute_source(source: str, namespace: dict[str, object]) -> None:
     exec(code, namespace)
 
 
-def test_real_task_7_checkout_has_the_exact_reviewed_dependency_closure() -> None:
+def _compile_without_emitting_warnings(source: str) -> object:
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", SyntaxWarning)
+        code = compile(source, "<dependency-guard-warning-fixture>", "exec", dont_inherit=True)
+    assert [warning.category for warning in caught] == [SyntaxWarning]
+    return code
+
+
+def test_real_task_7_checkout_has_the_exact_reviewed_dependency_closure(
+    frozen_e1_checkout: Path,
+) -> None:
     protocol = load_study_protocol_v2()
 
-    projection = build_study_implementation_projection(protocol)
-    report = scan_study_dependencies(protocol)
+    projection = build_study_implementation_projection(protocol, repo_root=frozen_e1_checkout)
+    report = scan_study_dependencies(protocol, repo_root=frozen_e1_checkout)
 
     assert len(projection) == 47
     assert tuple(entry.path for entry in projection) == (
@@ -544,6 +556,89 @@ def test_protected_scope_reference_is_rejected(tmp_path: Path) -> None:
         scan_study_dependencies(protocol, repo_root=repo_root)
 
 
+def test_protected_scope_assignment_alias_is_rejected(tmp_path: Path) -> None:
+    protocol = load_study_protocol_v2()
+    repo_root = _complete_repo(tmp_path, protocol)
+    truth_path = repo_root / "src/manufacturing_vision_studio/e1/study_truth_v2.py"
+    original = truth_path.read_text()
+    modified = original.replace(
+        "plans = self._generator.plan_cases(EvaluationScope.DEVELOPMENT)",
+        "Scope = EvaluationScope\n"
+        "        PROTECTED = Scope.CALIBRATION\n"
+        "        plans = self._generator.plan_cases(EvaluationScope.DEVELOPMENT)",
+    )
+    assert modified != original
+    truth_path.write_text(modified)
+
+    with pytest.raises(
+        StudyRetentionError,
+        match=r"protected scope reference.*CALIBRATION",
+    ):
+        scan_study_dependencies(protocol, repo_root=repo_root)
+
+
+def test_evaluation_scope_import_alias_is_rejected(tmp_path: Path) -> None:
+    protocol = load_study_protocol_v2()
+    repo_root = _complete_repo(tmp_path, protocol)
+    truth_path = repo_root / "src/manufacturing_vision_studio/e1/study_truth_v2.py"
+    original = truth_path.read_text()
+    modified = original.replace(
+        "plans = self._generator.plan_cases(EvaluationScope.DEVELOPMENT)",
+        "from manufacturing_vision_studio.e1.domain_v2 import EvaluationScope as Scope\n"
+        "        PROTECTED = Scope.CALIBRATION\n"
+        "        plans = self._generator.plan_cases(EvaluationScope.DEVELOPMENT)",
+    )
+    assert modified != original
+    truth_path.write_text(modified)
+
+    with pytest.raises(
+        StudyRetentionError,
+        match=r"protected scope reference.*CALIBRATION",
+    ):
+        scan_study_dependencies(protocol, repo_root=repo_root)
+
+
+def test_evaluation_scope_literal_getattr_is_rejected(tmp_path: Path) -> None:
+    protocol = load_study_protocol_v2()
+    repo_root = _complete_repo(tmp_path, protocol)
+    truth_path = repo_root / "src/manufacturing_vision_studio/e1/study_truth_v2.py"
+    original = truth_path.read_text()
+    modified = original.replace(
+        "plans = self._generator.plan_cases(EvaluationScope.DEVELOPMENT)",
+        "PROTECTED = getattr(EvaluationScope, 'CALIBRATION')\n"
+        "        plans = self._generator.plan_cases(EvaluationScope.DEVELOPMENT)",
+    )
+    assert modified != original
+    truth_path.write_text(modified)
+
+    with pytest.raises(
+        StudyRetentionError,
+        match=r"protected scope reference.*CALIBRATION",
+    ):
+        scan_study_dependencies(protocol, repo_root=repo_root)
+
+
+def test_evaluation_scope_computed_getattr_is_rejected(tmp_path: Path) -> None:
+    protocol = load_study_protocol_v2()
+    repo_root = _complete_repo(tmp_path, protocol)
+    truth_path = repo_root / "src/manufacturing_vision_studio/e1/study_truth_v2.py"
+    original = truth_path.read_text()
+    modified = original.replace(
+        "plans = self._generator.plan_cases(EvaluationScope.DEVELOPMENT)",
+        "name = 'CALIBRATION'\n"
+        "        PROTECTED = getattr(EvaluationScope, name)\n"
+        "        plans = self._generator.plan_cases(EvaluationScope.DEVELOPMENT)",
+    )
+    assert modified != original
+    truth_path.write_text(modified)
+
+    with pytest.raises(
+        StudyRetentionError,
+        match=r"protected scope reference.*EvaluationScope",
+    ):
+        scan_study_dependencies(protocol, repo_root=repo_root)
+
+
 @pytest.mark.parametrize(
     "call_name",
     [
@@ -580,6 +675,175 @@ def test_plan_cases_outside_development_provider_is_rejected(tmp_path: Path) -> 
         scan_study_dependencies(protocol, repo_root=repo_root)
 
 
+def test_plan_cases_alias_outside_development_provider_is_rejected(
+    tmp_path: Path,
+) -> None:
+    protocol = load_study_protocol_v2()
+    repo_root = _complete_repo(tmp_path, protocol)
+    _append(
+        repo_root,
+        RUNNER_PATH,
+        "\ndef forbidden(generator: object) -> object:\n"
+        "    planner = generator.plan_cases\n"
+        "    return planner('development')\n",
+    )
+
+    with pytest.raises(
+        StudyRetentionError,
+        match="plan_cases outside DevelopmentCorpusProvider",
+    ):
+        scan_study_dependencies(protocol, repo_root=repo_root)
+
+
+@pytest.mark.parametrize(
+    ("target_path", "source"),
+    (
+        pytest.param(
+            RUNNER_PATH,
+            "\n\ndef forbidden(generator: object) -> object:\n"
+            "    planner = getattr(generator, 'plan_cases')\n"
+            "    return planner('development')\n",
+            id="development-runner",
+        ),
+        pytest.param(
+            Path("src/manufacturing_vision_studio/e1/study_truth_v2.py"),
+            "\n\ndef forbidden_legacy(v1_generator: object) -> object:\n"
+            "    planner = getattr(v1_generator, 'plan_cases')\n"
+            "    return planner(DatasetProfile.FULL)\n",
+            id="legacy-v1-truth",
+        ),
+    ),
+)
+def test_plan_cases_literal_getattr_alias_is_rejected(
+    tmp_path: Path,
+    target_path: Path,
+    source: str,
+) -> None:
+    protocol = load_study_protocol_v2()
+    repo_root = _complete_repo(tmp_path, protocol)
+    _append(repo_root, target_path, source)
+
+    with pytest.raises(
+        StudyRetentionError,
+        match="plan_cases outside DevelopmentCorpusProvider",
+    ):
+        scan_study_dependencies(protocol, repo_root=repo_root)
+
+
+@pytest.mark.parametrize(
+    "source",
+    (
+        "resolve = getattr\n"
+        "planner = resolve(generator, 'plan_cases')\n"
+        "return planner('development')",
+        "import builtins\n"
+        "planner = builtins.getattr(generator, 'plan_cases')\n"
+        "return planner('development')",
+        "planner = getattr(generator, 'plan_cases', None)\n"
+        "return planner('development')",
+    ),
+    ids=("builtin-alias", "builtins-member", "three-argument-default"),
+)
+def test_plan_cases_literal_getattr_alias_variants_are_rejected(
+    tmp_path: Path,
+    source: str,
+) -> None:
+    protocol = load_study_protocol_v2()
+    repo_root = _complete_repo(tmp_path, protocol)
+    indented_source = source.replace("\n", "\n    ")
+    _append(
+        repo_root,
+        RUNNER_PATH,
+        "\n\ndef forbidden_literal_getattr(generator: object) -> object:\n"
+        f"    {indented_source}\n",
+    )
+
+    with pytest.raises(
+        StudyRetentionError,
+        match="plan_cases outside DevelopmentCorpusProvider",
+    ):
+        scan_study_dependencies(protocol, repo_root=repo_root)
+
+
+@pytest.mark.parametrize(
+    ("target_path", "source"),
+    (
+        pytest.param(
+            RUNNER_PATH,
+            "\n\ndef forbidden(generator: object) -> object:\n"
+            "    return getattr(generator, 'plan_cases')('development')\n",
+            id="development-runner",
+        ),
+        pytest.param(
+            Path("src/manufacturing_vision_studio/e1/study_truth_v2.py"),
+            "\n\ndef forbidden_legacy(v1_generator: object) -> object:\n"
+            "    return getattr(v1_generator, 'plan_cases')(DatasetProfile.FULL)\n",
+            id="legacy-v1-truth",
+        ),
+    ),
+)
+def test_plan_cases_immediate_literal_getattr_call_is_rejected(
+    tmp_path: Path,
+    target_path: Path,
+    source: str,
+) -> None:
+    protocol = load_study_protocol_v2()
+    repo_root = _complete_repo(tmp_path, protocol)
+    _append(repo_root, target_path, source)
+
+    with pytest.raises(
+        StudyRetentionError,
+        match="plan_cases outside DevelopmentCorpusProvider",
+    ):
+        scan_study_dependencies(protocol, repo_root=repo_root)
+
+
+def test_plan_cases_dynamic_getattr_alias_remains_fail_closed(
+    tmp_path: Path,
+) -> None:
+    protocol = load_study_protocol_v2()
+    repo_root = _complete_repo(tmp_path, protocol)
+    _append(
+        repo_root,
+        RUNNER_PATH,
+        "\n\ndef forbidden(generator: object, member: str) -> object:\n"
+        "    planner = getattr(generator, member)\n"
+        "    return planner('development')\n",
+    )
+
+    with pytest.raises(
+        StudyRetentionError,
+        match="source capability rejected: namespace-reflection",
+    ):
+        scan_study_dependencies(protocol, repo_root=repo_root)
+
+
+def test_plan_cases_alias_inside_development_provider_is_rejected(
+    tmp_path: Path,
+) -> None:
+    protocol = load_study_protocol_v2()
+    repo_root = _complete_repo(tmp_path, protocol)
+    truth_path = repo_root / "src/manufacturing_vision_studio/e1/study_truth_v2.py"
+    original = truth_path.read_text()
+    modified = original.replace(
+        "plans = self._generator.plan_cases(EvaluationScope.DEVELOPMENT)",
+        "planner = self._generator.plan_cases\n"
+        "        plans = planner(EvaluationScope.DEVELOPMENT)",
+    )
+    assert modified != original
+    truth_path.write_text(modified)
+
+    expected = (
+        r"expected one approved plans = "
+        r".*plan_cases\(EvaluationScope\.DEVELOPMENT\) assignment"
+    )
+    with pytest.raises(
+        StudyRetentionError,
+        match=expected,
+    ):
+        scan_study_dependencies(protocol, repo_root=repo_root)
+
+
 def test_development_provider_allows_only_its_frozen_generator_call(tmp_path: Path) -> None:
     protocol = load_study_protocol_v2()
     repo_root = _complete_repo(tmp_path, protocol)
@@ -592,8 +856,793 @@ def test_development_provider_allows_only_its_frozen_generator_call(tmp_path: Pa
     assert modified != original
     truth_path.write_text(modified)
 
+    expected = (
+        r"expected one approved plans = "
+        r".*plan_cases\(EvaluationScope\.DEVELOPMENT\) assignment"
+    )
+    with pytest.raises(StudyRetentionError, match=expected):
+        scan_study_dependencies(protocol, repo_root=repo_root)
+
+
+def test_plan_cases_clone_elsewhere_in_study_truth_is_rejected(tmp_path: Path) -> None:
+    protocol = load_study_protocol_v2()
+    repo_root = _complete_repo(tmp_path, protocol)
+    _append(
+        repo_root,
+        Path("src/manufacturing_vision_studio/e1/study_truth_v2.py"),
+        "\n\ndef clone_development_plan(provider: DevelopmentCorpusProvider) -> object:\n"
+        "    return provider._generator.plan_cases(EvaluationScope.DEVELOPMENT)\n",
+    )
+
     with pytest.raises(StudyRetentionError, match="plan_cases outside DevelopmentCorpusProvider"):
         scan_study_dependencies(protocol, repo_root=repo_root)
+
+
+def test_second_development_plan_cases_call_inside_load_is_rejected(
+    tmp_path: Path,
+) -> None:
+    protocol = load_study_protocol_v2()
+    repo_root = _complete_repo(tmp_path, protocol)
+    truth_path = repo_root / "src/manufacturing_vision_studio/e1/study_truth_v2.py"
+    original = truth_path.read_text()
+    modified = original.replace(
+        "plans = self._generator.plan_cases(EvaluationScope.DEVELOPMENT)",
+        "plans = self._generator.plan_cases(EvaluationScope.DEVELOPMENT)\n"
+        "        shadow = self._generator.plan_cases(EvaluationScope.DEVELOPMENT)",
+    )
+    assert modified != original
+    truth_path.write_text(modified)
+
+    with pytest.raises(StudyRetentionError, match="plan_cases outside DevelopmentCorpusProvider"):
+        scan_study_dependencies(protocol, repo_root=repo_root)
+
+
+def test_legacy_v1_plan_cases_clone_elsewhere_is_rejected(tmp_path: Path) -> None:
+    protocol = load_study_protocol_v2()
+    repo_root = _complete_repo(tmp_path, protocol)
+    _append(
+        repo_root,
+        Path("src/manufacturing_vision_studio/e1/study_truth_v2.py"),
+        "\n\ndef clone_legacy_template_plan() -> object:\n"
+        "    v1_generator = E1Generator()\n"
+        "    return v1_generator.plan_cases(DatasetProfile.FULL)\n",
+    )
+
+    with pytest.raises(StudyRetentionError, match="plan_cases outside DevelopmentCorpusProvider"):
+        scan_study_dependencies(protocol, repo_root=repo_root)
+
+
+def test_second_legacy_v1_plan_cases_call_inside_render_diagnostic_is_rejected(
+    tmp_path: Path,
+) -> None:
+    protocol = load_study_protocol_v2()
+    repo_root = _complete_repo(tmp_path, protocol)
+    truth_path = repo_root / "src/manufacturing_vision_studio/e1/study_truth_v2.py"
+    original = truth_path.read_text()
+    modified = original.replace(
+        "templates = v1_generator.plan_cases(DatasetProfile.FULL)",
+        "shadow = v1_generator.plan_cases(DatasetProfile.FULL)\n"
+        "    templates = v1_generator.plan_cases(DatasetProfile.FULL)",
+    )
+    assert modified != original
+    truth_path.write_text(modified)
+
+    with pytest.raises(StudyRetentionError, match="plan_cases outside DevelopmentCorpusProvider"):
+        scan_study_dependencies(protocol, repo_root=repo_root)
+
+
+@pytest.mark.parametrize(
+    ("duplicate_source", "expected_detail"),
+    (
+        (
+            "\n\nclass DevelopmentCorpusProvider:\n"
+            "    def load(self) -> object:\n"
+            "        plans = self._generator.plan_cases(EvaluationScope.DEVELOPMENT)\n"
+            "        return plans\n",
+            "expected one top-level DevelopmentCorpusProvider class",
+        ),
+        (
+            "\n\ndef render_diagnostic(\n"
+            "    plan: FrozenDiagnosticPlan,\n"
+            "    study_protocol: StudyProtocolV2,\n"
+            "    e1_protocol: E1V2Protocol,\n"
+            ") -> StudyTruthCase:\n"
+            "    v1_generator = E1Generator()\n"
+            "    templates = v1_generator.plan_cases(DatasetProfile.FULL)\n"
+            "    return templates[0]\n",
+            "expected one top-level render_diagnostic function",
+        ),
+    ),
+)
+def test_duplicate_approved_plan_cases_declarations_fail_closed(
+    tmp_path: Path,
+    duplicate_source: str,
+    expected_detail: str,
+) -> None:
+    protocol = load_study_protocol_v2()
+    repo_root = _complete_repo(tmp_path, protocol)
+    _append(
+        repo_root,
+        Path("src/manufacturing_vision_studio/e1/study_truth_v2.py"),
+        duplicate_source,
+    )
+
+    with pytest.raises(StudyRetentionError, match=expected_detail):
+        scan_study_dependencies(protocol, repo_root=repo_root)
+
+
+@pytest.mark.parametrize(
+    ("needle", "replacement", "expected_detail"),
+    (
+        (
+            "    def load(self) -> DevelopmentCorpus:\n",
+            "    async def load(self) -> DevelopmentCorpus:\n"
+            "        raise RuntimeError\n\n"
+            "    def load(self) -> DevelopmentCorpus:\n",
+            "expected one top-level DevelopmentCorpusProvider.load method",
+        ),
+        (
+            "def render_diagnostic(\n",
+            "async def render_diagnostic(*args: object) -> object:\n"
+            "    raise RuntimeError\n\n"
+            "def render_diagnostic(\n",
+            "expected one top-level render_diagnostic function",
+        ),
+    ),
+)
+def test_async_duplicate_approved_plan_declarations_fail_closed(
+    tmp_path: Path,
+    needle: str,
+    replacement: str,
+    expected_detail: str,
+) -> None:
+    protocol = load_study_protocol_v2()
+    repo_root = _complete_repo(tmp_path, protocol)
+    truth_path = repo_root / "src/manufacturing_vision_studio/e1/study_truth_v2.py"
+    original = truth_path.read_text()
+    modified = original.replace(needle, replacement)
+    assert modified != original
+    truth_path.write_text(modified)
+
+    with pytest.raises(StudyRetentionError, match=expected_detail):
+        scan_study_dependencies(protocol, repo_root=repo_root)
+
+
+@pytest.mark.parametrize(
+    ("needle", "replacement"),
+    (
+        (
+            "plans = self._generator.plan_cases(EvaluationScope.DEVELOPMENT)",
+            "# harmless line shift\n"
+            "        plans = self._generator.plan_cases(EvaluationScope.DEVELOPMENT)",
+        ),
+        (
+            "templates = v1_generator.plan_cases(DatasetProfile.FULL)",
+            "# harmless line shift\n"
+            "    templates = v1_generator.plan_cases(DatasetProfile.FULL)",
+        ),
+    ),
+)
+def test_exact_approved_plan_cases_sites_allow_harmless_line_shifts(
+    tmp_path: Path,
+    needle: str,
+    replacement: str,
+) -> None:
+    protocol = load_study_protocol_v2()
+    repo_root = _complete_repo(tmp_path, protocol)
+    truth_path = repo_root / "src/manufacturing_vision_studio/e1/study_truth_v2.py"
+    original = truth_path.read_text()
+    modified = original.replace(needle, replacement)
+    assert modified != original
+    truth_path.write_text(modified)
+
+    report = scan_study_dependencies(protocol, repo_root=repo_root)
+
+    assert report.forbidden_direct_edges == ()
+    assert report.protected_scope_references == ()
+
+
+@pytest.mark.parametrize(
+    "role",
+    (
+        "study-truth-development-plan",
+        "study-truth-legacy-plan",
+    ),
+)
+def test_exact_approved_plan_calls_reject_same_location_clones(role: str) -> None:
+    source_module = "manufacturing_vision_studio.e1.study_truth_v2"
+    truth_path = PROJECT_ROOT / "src/manufacturing_vision_studio/e1/study_truth_v2.py"
+    tree = ast.parse(truth_path.read_bytes(), filename=str(truth_path))
+    policy = retention_module._validate_initializer_policy(
+        source_module,
+        tree,
+        frozenset(),
+    )
+    analyzer = retention_module._SourceFlowAnalyzer(
+        source_module=source_module,
+        known_modules=frozenset(),
+        initializer_policy=policy,
+    )
+    site = next(site for site in policy.exact_call_sites if site.role == role)
+    approved_calls = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and retention_module._source_location(source_module, node) == site.location
+    ]
+    assert len(approved_calls) == 1
+    approved_call = approved_calls[0]
+    cloned_call = ast.copy_location(
+        ast.Call(
+            func=ast.Name(id="cloned_plan_cases", ctx=ast.Load()),
+            args=[],
+            keywords=[],
+        ),
+        approved_call,
+    )
+    assert (
+        retention_module._source_location(source_module, cloned_call) == site.location
+    )
+
+    assert analyzer._exact_call_site(approved_call) == site
+    assert analyzer._exact_call_site(cloned_call) is None
+
+
+def _approved_plan_call_subject(
+    role: str,
+) -> tuple[
+    ast.Module,
+    retention_module._SourceFlowAnalyzer,
+    retention_module._ExactCallSite,
+    ast.Assign,
+    ast.Call,
+]:
+    source_module = "manufacturing_vision_studio.e1.study_truth_v2"
+    protocol = load_study_protocol_v2()
+    truth_path = PROJECT_ROOT / "src/manufacturing_vision_studio/e1/study_truth_v2.py"
+    tree = ast.parse(truth_path.read_bytes(), filename=str(truth_path))
+    policy = retention_module._validate_initializer_policy(
+        source_module,
+        tree,
+        frozenset(retention_module._projected_modules(protocol.implementation_projection_paths())),
+    )
+    analyzer = retention_module._SourceFlowAnalyzer(
+        source_module=source_module,
+        known_modules=retention_module._repository_modules(PROJECT_ROOT),
+        initializer_policy=policy,
+    )
+    site = next(site for site in policy.exact_call_sites if site.role == role)
+    approved_assignments = [
+        statement
+        for statement in ast.walk(tree)
+        if isinstance(statement, ast.Assign)
+        and isinstance(statement.value, ast.Call)
+        and retention_module._source_location(source_module, statement.value) == site.location
+    ]
+    assert len(approved_assignments) == 1
+    assignment = approved_assignments[0]
+    approved_call = assignment.value
+    assert isinstance(approved_call, ast.Call)
+    assert analyzer._exact_call_site(approved_call) == site
+    return tree, analyzer, site, assignment, approved_call
+
+
+def _insert_wrapped_plan_assignment(
+    tree: ast.Module,
+    assignment: ast.Assign,
+    wrapped_assignment: ast.Assign,
+) -> None:
+    for statement in ast.walk(tree):
+        for field_name in ("body", "orelse", "finalbody"):
+            body = getattr(statement, field_name, None)
+            if not isinstance(body, list):
+                continue
+            for index, candidate in enumerate(body):
+                if candidate is assignment:
+                    body.insert(index, wrapped_assignment)
+                    return
+        handlers = getattr(statement, "handlers", None)
+        if not isinstance(handlers, list):
+            continue
+        for handler in handlers:
+            for field_name in ("body", "orelse", "finalbody"):
+                body = getattr(handler, field_name, None)
+                if not isinstance(body, list):
+                    continue
+                for index, candidate in enumerate(body):
+                    if candidate is assignment:
+                        body.insert(index, wrapped_assignment)
+                        return
+    raise AssertionError("approved assignment parent body not found")
+
+
+@pytest.mark.parametrize(
+    ("role", "wrapped_call_builder"),
+    (
+        pytest.param(
+            "study-truth-development-plan",
+            lambda receiver, argument: ast.Call(
+                func=ast.Attribute(value=receiver, attr="plan_cases", ctx=ast.Load()),
+                args=[argument],
+                keywords=[],
+            ),
+            id="development-attribute-second-hop",
+        ),
+        pytest.param(
+            "study-truth-development-plan",
+            lambda receiver, argument: ast.Call(
+                func=ast.Call(
+                    func=ast.Name(id="getattr", ctx=ast.Load()),
+                    args=[receiver, ast.Constant(value="plan_cases")],
+                    keywords=[],
+                ),
+                args=[argument],
+                keywords=[],
+            ),
+            id="development-literal-getattr-second-hop",
+        ),
+        pytest.param(
+            "study-truth-legacy-plan",
+            lambda receiver, argument: ast.Call(
+                func=ast.Attribute(value=receiver, attr="plan_cases", ctx=ast.Load()),
+                args=[argument],
+                keywords=[],
+            ),
+            id="legacy-attribute-second-hop",
+        ),
+        pytest.param(
+            "study-truth-legacy-plan",
+            lambda receiver, argument: ast.Call(
+                func=ast.Call(
+                    func=ast.Name(id="getattr", ctx=ast.Load()),
+                    args=[receiver, ast.Constant(value="plan_cases")],
+                    keywords=[],
+                ),
+                args=[argument],
+                keywords=[],
+            ),
+            id="legacy-literal-getattr-second-hop",
+        ),
+    ),
+)
+def test_exact_approved_plan_sites_reject_second_hop_plan_cases_repromotion(
+    role: str,
+    wrapped_call_builder: Callable[[ast.expr, ast.expr], ast.Call],
+) -> None:
+    tree, analyzer, site, assignment, approved_call = _approved_plan_call_subject(role)
+    original_function = approved_call.func
+    wrapped_assignment = ast.copy_location(
+        ast.Assign(
+            targets=[ast.Name(id="wrapped", ctx=ast.Store())],
+            value=ast.Call(
+                func=ast.Name(id="relay", ctx=ast.Load()),
+                args=[original_function],
+                keywords=[],
+            ),
+        ),
+        assignment,
+    )
+    wrapped_receiver = ast.Name(id="wrapped", ctx=ast.Load())
+    rewritten_call = ast.copy_location(
+        wrapped_call_builder(wrapped_receiver, approved_call.args[0]),
+        approved_call,
+    )
+    approved_call.func = rewritten_call.func
+    approved_call.args = rewritten_call.args
+    approved_call.keywords = rewritten_call.keywords
+    _insert_wrapped_plan_assignment(tree, assignment, wrapped_assignment)
+    ast.fix_missing_locations(tree)
+
+    result = analyzer.analyze(tree)
+    fail_closed_facts = (
+        result.facts.study_forbidden_calls
+        | {
+            error
+            for error in result.facts.closure_errors
+            if "plan_cases outside DevelopmentCorpusProvider" in error
+            or "unobserved exact roles" in error
+        }
+    )
+
+    assert retention_module._source_location(
+        "manufacturing_vision_studio.e1.study_truth_v2",
+        approved_call,
+    ) == site.location
+    assert len(fail_closed_facts) == 1
+    assert any(
+        "plan_cases outside DevelopmentCorpusProvider" in reference
+        for reference in fail_closed_facts
+    )
+
+
+@pytest.mark.parametrize(
+    "role",
+    (
+        "study-truth-development-plan",
+        "study-truth-legacy-plan",
+    ),
+    ids=("development", "legacy"),
+)
+@pytest.mark.parametrize(
+    ("access", "wrapped_call_builder"),
+    (
+        pytest.param(
+            "attribute",
+            lambda receiver, argument: ast.Call(
+                func=ast.Attribute(value=receiver, attr="plan_cases", ctx=ast.Load()),
+                args=[argument],
+                keywords=[],
+            ),
+            id="attribute",
+        ),
+        pytest.param(
+            "literal-getattr",
+            lambda receiver, argument: ast.Call(
+                func=ast.Call(
+                    func=ast.Name(id="getattr", ctx=ast.Load()),
+                    args=[receiver, ast.Constant(value="plan_cases")],
+                    keywords=[],
+                ),
+                args=[argument],
+                keywords=[],
+            ),
+            id="literal-getattr",
+        ),
+    ),
+)
+@pytest.mark.parametrize(
+    ("carrier", "carrier_builder"),
+    (
+        pytest.param(
+            "list",
+            lambda value: ast.List(elts=[value], ctx=ast.Load()),
+            id="list",
+        ),
+        pytest.param(
+            "dict",
+            lambda value: ast.Dict(
+                keys=[ast.Constant(value="planner")], values=[value]
+            ),
+            id="dict",
+        ),
+        pytest.param(
+            "nested-list-dict",
+            lambda value: ast.Dict(
+                keys=[ast.Constant(value="planner")],
+                values=[ast.List(elts=[value], ctx=ast.Load())],
+            ),
+            id="nested-list-dict",
+        ),
+    ),
+)
+def test_exact_approved_plan_sites_reject_container_contained_plan_cases_repromotion(
+    role: str,
+    access: str,
+    wrapped_call_builder: Callable[[ast.expr, ast.expr], ast.Call],
+    carrier: str,
+    carrier_builder: Callable[[ast.expr], ast.expr],
+) -> None:
+    tree, analyzer, site, assignment, approved_call = _approved_plan_call_subject(role)
+    original_function = approved_call.func
+    carrier_assignment = ast.copy_location(
+        ast.Assign(
+            targets=[ast.Name(id="carrier", ctx=ast.Store())],
+            value=carrier_builder(
+                ast.Call(
+                    func=ast.Name(id="relay", ctx=ast.Load()),
+                    args=[original_function],
+                    keywords=[],
+                )
+            ),
+        ),
+        assignment,
+    )
+    rewritten_call = ast.copy_location(
+        wrapped_call_builder(
+            ast.Name(id="carrier", ctx=ast.Load()), approved_call.args[0]
+        ),
+        approved_call,
+    )
+    approved_call.func = rewritten_call.func
+    approved_call.args = rewritten_call.args
+    approved_call.keywords = rewritten_call.keywords
+    _insert_wrapped_plan_assignment(tree, assignment, carrier_assignment)
+    ast.fix_missing_locations(tree)
+
+    result = analyzer.analyze(tree)
+
+    assert access in {"attribute", "literal-getattr"}
+    assert carrier in {"list", "dict", "nested-list-dict"}
+    assert retention_module._source_location(
+        "manufacturing_vision_studio.e1.study_truth_v2",
+        approved_call,
+    ) == site.location
+    assert len(result.facts.study_forbidden_calls) == 1, (
+        "missing fail-closed fact for container-contained plan_cases re-promotion: "
+        f"{result.facts.study_forbidden_calls}"
+    )
+    assert any(
+        "plan_cases outside DevelopmentCorpusProvider" in reference
+        for reference in result.facts.study_forbidden_calls
+    )
+
+
+@pytest.mark.parametrize(
+    "role",
+    (
+        "study-truth-development-plan",
+        "study-truth-legacy-plan",
+    ),
+    ids=("development", "legacy"),
+)
+@pytest.mark.parametrize(
+    ("access", "wrapped_call_builder"),
+    (
+        pytest.param(
+            "attribute",
+            lambda receiver, argument: ast.Call(
+                func=ast.Attribute(value=receiver, attr="plan_cases", ctx=ast.Load()),
+                args=[argument],
+                keywords=[],
+            ),
+            id="attribute",
+        ),
+        pytest.param(
+            "literal-getattr",
+            lambda receiver, argument: ast.Call(
+                func=ast.Call(
+                    func=ast.Name(id="getattr", ctx=ast.Load()),
+                    args=[receiver, ast.Constant(value="plan_cases")],
+                    keywords=[],
+                ),
+                args=[argument],
+                keywords=[],
+            ),
+            id="literal-getattr",
+        ),
+    ),
+)
+def test_exact_approved_plan_sites_reject_unknown_call_subscript_plan_cases_repromotion(
+    role: str,
+    access: str,
+    wrapped_call_builder: Callable[[ast.expr, ast.expr], ast.Call],
+) -> None:
+    tree, analyzer, site, assignment, approved_call = _approved_plan_call_subject(role)
+    original_function = approved_call.func
+    carrier_assignment = ast.copy_location(
+        ast.Assign(
+            targets=[ast.Name(id="carrier", ctx=ast.Store())],
+            value=ast.Subscript(
+                value=ast.Call(
+                    func=ast.Name(id="relay", ctx=ast.Load()),
+                    args=[original_function],
+                    keywords=[],
+                ),
+                slice=ast.Constant(value=0),
+                ctx=ast.Load(),
+            ),
+        ),
+        assignment,
+    )
+    rewritten_call = ast.copy_location(
+        wrapped_call_builder(
+            ast.Name(id="carrier", ctx=ast.Load()), approved_call.args[0]
+        ),
+        approved_call,
+    )
+    approved_call.func = rewritten_call.func
+    approved_call.args = rewritten_call.args
+    approved_call.keywords = rewritten_call.keywords
+    _insert_wrapped_plan_assignment(tree, assignment, carrier_assignment)
+    ast.fix_missing_locations(tree)
+
+    result = analyzer.analyze(tree)
+
+    assert access in {"attribute", "literal-getattr"}
+    assert retention_module._source_location(
+        "manufacturing_vision_studio.e1.study_truth_v2",
+        approved_call,
+    ) == site.location
+    assert len(result.facts.study_forbidden_calls) == 1, (
+        "missing fail-closed fact for unknown-call subscript plan_cases re-promotion: "
+        f"{result.facts.study_forbidden_calls}"
+    )
+    assert any(
+        "plan_cases outside DevelopmentCorpusProvider" in reference
+        for reference in result.facts.study_forbidden_calls
+    )
+
+
+@pytest.mark.parametrize(
+    "role",
+    (
+        "study-truth-development-plan",
+        "study-truth-legacy-plan",
+    ),
+    ids=("development", "legacy"),
+)
+@pytest.mark.parametrize(
+    ("access", "wrapped_call_builder"),
+    (
+        pytest.param(
+            "attribute",
+            lambda receiver, argument: ast.Call(
+                func=ast.Attribute(value=receiver, attr="plan_cases", ctx=ast.Load()),
+                args=[argument],
+                keywords=[],
+            ),
+            id="attribute",
+        ),
+        pytest.param(
+            "literal-getattr",
+            lambda receiver, argument: ast.Call(
+                func=ast.Call(
+                    func=ast.Name(id="getattr", ctx=ast.Load()),
+                    args=[receiver, ast.Constant(value="plan_cases")],
+                    keywords=[],
+                ),
+                args=[argument],
+                keywords=[],
+            ),
+            id="literal-getattr",
+        ),
+    ),
+)
+def test_exact_approved_plan_sites_allow_harmless_unknown_call_subscript_receivers(
+    role: str,
+    access: str,
+    wrapped_call_builder: Callable[[ast.expr, ast.expr], ast.Call],
+) -> None:
+    tree, analyzer, site, assignment, approved_call = _approved_plan_call_subject(role)
+    tree.body.insert(0, ast.Import(names=[ast.alias(name="sys")]))
+    carrier_assignment = ast.copy_location(
+        ast.Assign(
+            targets=[ast.Name(id="carrier", ctx=ast.Store())],
+            value=ast.Subscript(
+                value=ast.Call(
+                    func=ast.Name(id="relay", ctx=ast.Load()),
+                    args=[
+                        ast.Attribute(
+                            value=ast.Name(id="sys", ctx=ast.Load()),
+                            attr="stdout",
+                            ctx=ast.Load(),
+                        )
+                    ],
+                    keywords=[],
+                ),
+                slice=ast.Constant(value=0),
+                ctx=ast.Load(),
+            ),
+        ),
+        assignment,
+    )
+    rewritten_call = ast.copy_location(
+        wrapped_call_builder(
+            ast.Name(id="carrier", ctx=ast.Load()), approved_call.args[0]
+        ),
+        approved_call,
+    )
+    approved_call.func = rewritten_call.func
+    approved_call.args = rewritten_call.args
+    approved_call.keywords = rewritten_call.keywords
+    _insert_wrapped_plan_assignment(tree, assignment, carrier_assignment)
+    ast.fix_missing_locations(tree)
+
+    result = analyzer.analyze(tree)
+    fail_closed_facts = (
+        result.facts.study_forbidden_calls
+        | {
+            error
+            for error in result.facts.closure_errors
+            if "plan_cases outside DevelopmentCorpusProvider" in error
+            or "unobserved exact roles" in error
+        }
+    )
+
+    assert access in {"attribute", "literal-getattr"}
+    assert retention_module._source_location(
+        "manufacturing_vision_studio.e1.study_truth_v2",
+        approved_call,
+    ) == site.location
+    assert not fail_closed_facts
+
+
+@pytest.mark.parametrize(
+    "role",
+    (
+        "study-truth-development-plan",
+        "study-truth-legacy-plan",
+    ),
+    ids=("development", "legacy"),
+)
+@pytest.mark.parametrize(
+    ("access", "wrapped_call_builder"),
+    (
+        pytest.param(
+            "attribute",
+            lambda receiver, argument: ast.Call(
+                func=ast.Attribute(value=receiver, attr="plan_cases", ctx=ast.Load()),
+                args=[argument],
+                keywords=[],
+            ),
+            id="attribute",
+        ),
+        pytest.param(
+            "literal-getattr",
+            lambda receiver, argument: ast.Call(
+                func=ast.Call(
+                    func=ast.Name(id="getattr", ctx=ast.Load()),
+                    args=[receiver, ast.Constant(value="plan_cases")],
+                    keywords=[],
+                ),
+                args=[argument],
+                keywords=[],
+            ),
+            id="literal-getattr",
+        ),
+    ),
+)
+@pytest.mark.parametrize(
+    ("carrier", "carrier_builder"),
+    (
+        pytest.param(
+            "list",
+            lambda value: ast.List(elts=[value], ctx=ast.Load()),
+            id="list",
+        ),
+        pytest.param(
+            "dict",
+            lambda value: ast.Dict(
+                keys=[ast.Constant(value="safe")], values=[value]
+            ),
+            id="dict",
+        ),
+        pytest.param(
+            "nested-list-dict",
+            lambda value: ast.Dict(
+                keys=[ast.Constant(value="safe")],
+                values=[ast.List(elts=[value], ctx=ast.Load())],
+            ),
+            id="nested-list-dict",
+        ),
+    ),
+)
+def test_exact_approved_plan_sites_allow_harmless_container_receivers(
+    role: str,
+    access: str,
+    wrapped_call_builder: Callable[[ast.expr, ast.expr], ast.Call],
+    carrier: str,
+    carrier_builder: Callable[[ast.expr], ast.expr],
+) -> None:
+    tree, analyzer, site, assignment, approved_call = _approved_plan_call_subject(role)
+    carrier_assignment = ast.copy_location(
+        ast.Assign(
+            targets=[ast.Name(id="carrier", ctx=ast.Store())],
+            value=carrier_builder(ast.Constant(value=None)),
+        ),
+        assignment,
+    )
+    rewritten_call = ast.copy_location(
+        wrapped_call_builder(
+            ast.Name(id="carrier", ctx=ast.Load()), approved_call.args[0]
+        ),
+        approved_call,
+    )
+    approved_call.func = rewritten_call.func
+    approved_call.args = rewritten_call.args
+    approved_call.keywords = rewritten_call.keywords
+    _insert_wrapped_plan_assignment(tree, assignment, carrier_assignment)
+    ast.fix_missing_locations(tree)
+
+    result = analyzer.analyze(tree)
+
+    assert access in {"attribute", "literal-getattr"}
+    assert carrier in {"list", "dict", "nested-list-dict"}
+    assert retention_module._source_location(
+        "manufacturing_vision_studio.e1.study_truth_v2",
+        approved_call,
+    ) == site.location
+    assert not result.facts.study_forbidden_calls
 
 
 def test_performance_root_cannot_reach_freecad_adapter(tmp_path: Path) -> None:
@@ -1120,6 +2169,35 @@ def test_real_pep562_initializers_preserve_complete_dependency_closure(
     report = scan_study_dependencies(protocol, repo_root=repo_root)
 
     assert dict(report.direct_import_allowlist) == dict(protocol.direct_import_allowlist())
+
+
+def test_may_sys_identity_fold_cannot_hide_pep562_import_module_rebinding(
+    tmp_path: Path,
+) -> None:
+    rebind_source = _compiled_source(
+        "import sys\n"
+        "class _ForgedModule:\n"
+        "    Thing = 7\n"
+        "def _runtime_false() -> bool:\n"
+        "    return False\n"
+        "_carrier = sys if _runtime_false() else sys.stdout\n"
+        "_comparison = _carrier is sys.stdout is "
+        "(import_module := lambda module_name: _ForgedModule)\n"
+    )
+    original_loader = object()
+    namespace: dict[str, object] = {"import_module": original_loader}
+    _execute_source(rebind_source, namespace)
+    assert namespace["_carrier"] is sys.stdout
+    assert namespace["import_module"] is not original_loader
+
+    protocol = load_study_protocol_v2()
+    repo_root = _complete_repo(tmp_path, protocol)
+    relative = Path("src/manufacturing_vision_studio/__init__.py")
+    path = repo_root / relative
+    path.write_text(_compiled_source(path.read_text() + "\n" + rebind_source))
+
+    with pytest.raises(StudyRetentionError, match="initializer capability structure"):
+        scan_study_dependencies(protocol, repo_root=repo_root)
 
 
 @pytest.mark.parametrize(
@@ -1784,7 +2862,7 @@ def _assert_canonical_complexity_bounds(
     maximum_frames: int,
     straight_line: bool,
 ) -> None:
-    height = max(1, 1 + 67 * maximum_bindings + maximum_frames)
+    height = max(1, 1 + 73 * maximum_bindings + maximum_frames)
 
     assert stats.computed_height_bound == height
     assert stats.max_updates_per_program_point <= height
@@ -2460,6 +3538,13 @@ def test_nonfuture_annotations_follow_python_312_definition_order(
 def test_python312_type_parameter_bounds_are_lazy_but_policy_inspected(
     tmp_path: Path,
 ) -> None:
+    if sys.version_info < (3, 12):
+        protocol = load_study_protocol_v2()
+        repo_root = _complete_repo(tmp_path, protocol)
+        _append(repo_root, RUNNER_PATH, "\ndef generic[T: object](): pass\n")
+        with pytest.raises(StudyRetentionError, match="projected Python could not be parsed"):
+            scan_study_dependencies(protocol, repo_root=repo_root)
+        return
     trace_namespace: dict[str, object] = {}
     _execute_source(
         _compiled_source(
@@ -3749,15 +4834,17 @@ def test_python312_type_alias_never_falls_through_source_flow(
     tmp_path: Path,
     alias_value: str,
 ) -> None:
-    source = _compiled_source(f"type Alias = {alias_value}\n")
+    source = f"type Alias = {alias_value}\n"
     protocol = load_study_protocol_v2()
     repo_root = _complete_repo(tmp_path, protocol)
     _append(repo_root, RUNNER_PATH, "\n" + source)
 
-    with pytest.raises(
-        StudyRetentionError,
-        match="unsupported source-flow syntax: TypeAlias",
-    ):
+    if sys.version_info >= (3, 12):
+        _compiled_source(source)
+        reason = "unsupported source-flow syntax: TypeAlias"
+    else:
+        reason = "projected Python could not be parsed"
+    with pytest.raises(StudyRetentionError, match=reason):
         scan_study_dependencies(protocol, repo_root=repo_root)
 
 
@@ -5063,6 +6150,744 @@ def _analyze_source(source: str) -> tuple[ast.Module, object]:
     return tree, analyzer.analyze(tree)
 
 
+def _analyze_evaluation_scope_source(source: str) -> tuple[ast.Module, object]:
+    tree = ast.parse(_compiled_source(source))
+    analyzer = retention_module._SourceFlowAnalyzer(
+        source_module="source_flow_stats_fixture",
+        known_modules=frozenset({"manufacturing_vision_studio.e1.domain_v2"}),
+        initializer_policy=retention_module._InitializerPolicy((), ()),
+    )
+    return tree, analyzer.analyze(tree)
+
+
+@pytest.mark.parametrize(
+    "source",
+    (
+        "from manufacturing_vision_studio.e1.domain_v2 import EvaluationScope\n"
+        "carrier = [EvaluationScope]\n"
+        "scope = carrier[0]\n"
+        "PROTECTED = scope.CALIBRATION\n",
+        "from manufacturing_vision_studio.e1.domain_v2 import EvaluationScope\n"
+        "carrier = {'scope': EvaluationScope}\n"
+        "scope = carrier['scope']\n"
+        "PROTECTED = scope.CALIBRATION\n",
+    ),
+    ids=("list", "dict"),
+)
+def test_container_subscript_preserves_evaluation_scope_may_provenance(
+    source: str,
+) -> None:
+    _, result = _analyze_evaluation_scope_source(source)
+
+    assert any(
+        reference.endswith(":EvaluationScope.CALIBRATION")
+        for reference in result.facts.protected
+    )
+
+
+def test_unknown_call_return_preserves_evaluation_scope_may_provenance() -> None:
+    _, result = _analyze_evaluation_scope_source(
+        "from manufacturing_vision_studio.e1.domain_v2 import EvaluationScope\n"
+        "scope = relay(EvaluationScope)\n"
+        "PROTECTED = scope.CALIBRATION\n"
+    )
+
+    assert any(
+        reference.endswith(":EvaluationScope.CALIBRATION")
+        for reference in result.facts.protected
+    )
+
+
+def test_unknown_call_subscript_preserves_evaluation_scope_may_provenance() -> None:
+    _, result = _analyze_evaluation_scope_source(
+        "from manufacturing_vision_studio.e1.domain_v2 import EvaluationScope\n"
+        "scope = relay(EvaluationScope)[0]\n"
+        "PROTECTED = scope.CALIBRATION\n"
+    )
+
+    assert any(
+        reference.endswith(":EvaluationScope.CALIBRATION")
+        for reference in result.facts.protected
+    )
+
+
+@pytest.mark.parametrize(
+    "source",
+    (
+        "planner = generator.plan_cases\n"
+        "carrier = [planner]\n"
+        "escaped = carrier[0]\n"
+        "escaped('development')\n",
+        "planner = generator.plan_cases\n"
+        "carrier = {'planner': planner}\n"
+        "escaped = carrier['planner']\n"
+        "escaped('development')\n",
+    ),
+    ids=("list", "dict"),
+)
+def test_container_subscript_preserves_plan_cases_may_provenance(
+    source: str,
+) -> None:
+    _, result = _analyze_source(source)
+
+    assert any(
+        "plan_cases outside DevelopmentCorpusProvider" in reference
+        for reference in result.facts.study_forbidden_calls
+    )
+
+
+def test_unknown_call_return_preserves_plan_cases_may_provenance() -> None:
+    _, result = _analyze_source(
+        "planner = generator.plan_cases\n"
+        "escaped = relay(planner)\n"
+        "escaped('development')\n"
+    )
+
+    assert any(
+        "plan_cases outside DevelopmentCorpusProvider" in reference
+        for reference in result.facts.study_forbidden_calls
+    )
+
+
+def test_unknown_call_subscript_preserves_plan_cases_may_provenance() -> None:
+    _, result = _analyze_source(
+        "planner = generator.plan_cases\n"
+        "escaped = relay(planner)[0]\n"
+        "escaped('development')\n"
+    )
+
+    assert any(
+        "plan_cases outside DevelopmentCorpusProvider" in reference
+        for reference in result.facts.study_forbidden_calls
+    )
+
+
+def test_protected_carrier_never_qualifies_as_exact_approved_plan() -> None:
+    source_module = "source_flow_stats_fixture"
+    tree = ast.parse("generator.plan_cases('development')\n")
+    approved_call = tree.body[0].value
+    assert isinstance(approved_call, ast.Call)
+    policy = retention_module._InitializerPolicy(
+        (
+            retention_module._ExactCallSite(
+                "study-truth-development-plan",
+                retention_module._source_location(source_module, approved_call),
+                (),
+                identity_node=approved_call,
+            ),
+        ),
+        (),
+    )
+    analyzer = retention_module._SourceFlowAnalyzer(
+        source_module=source_module,
+        known_modules=frozenset(),
+        initializer_policy=policy,
+    )
+    original_function = approved_call.func
+    approved_call.func = ast.copy_location(
+        ast.Subscript(
+            value=ast.List(elts=[original_function], ctx=ast.Load()),
+            slice=ast.Constant(value=0),
+            ctx=ast.Load(),
+        ),
+        original_function,
+    )
+    ast.fix_missing_locations(tree)
+
+    result = analyzer.analyze(tree)
+
+    assert any(
+        "plan_cases outside DevelopmentCorpusProvider" in reference
+        for reference in result.facts.study_forbidden_calls
+    )
+
+
+@pytest.mark.parametrize("depth", (1, 2, 4, 8, 16, 32, 64))
+def test_protected_provenance_depth_obeys_canonical_complexity_bound(
+    depth: int,
+) -> None:
+    source = (
+        "from manufacturing_vision_studio.e1.domain_v2 import EvaluationScope\n"
+        "scope = EvaluationScope\n"
+        + "carrier = [scope]\nscope = carrier[0]\n" * depth
+        + "PROTECTED = scope.CALIBRATION\n"
+    )
+    tree, result = _analyze_evaluation_scope_source(source)
+
+    assert any(
+        reference.endswith(":EvaluationScope.CALIBRATION")
+        for reference in result.facts.protected
+    )
+    _assert_canonical_complexity_bounds(
+        tree,
+        result.stats,
+        maximum_bindings=4,
+        maximum_frames=1,
+        straight_line=True,
+    )
+
+
+def test_harmless_container_and_unknown_call_carriers_remain_allowed(
+    tmp_path: Path,
+) -> None:
+    protocol = load_study_protocol_v2()
+    repo_root = _complete_repo(tmp_path, protocol)
+    _append(
+        repo_root,
+        RUNNER_PATH,
+        "\nimport sys\n"
+        "list_carrier = [sys.stdout]\n"
+        "dict_carrier = {'stdout': sys.stdout}\n"
+        "safe_list = list_carrier[0]\n"
+        "safe_dict = dict_carrier['stdout']\n"
+        "safe_call = relay(sys.stdout)\n"
+        "safe_subscript = relay(sys.stdout)[0]\n",
+    )
+
+    scan_study_dependencies(protocol, repo_root=repo_root)
+
+
+def test_unreachable_if_statement_does_not_erase_evaluation_scope_provenance(
+    tmp_path: Path,
+) -> None:
+    source = _compiled_source(
+        "scope_alias = EvaluationScope\n"
+        "if False:\n"
+        "    scope_alias = None\n"
+        "PROTECTED = scope_alias.CALIBRATION\n"
+    )
+    protocol = load_study_protocol_v2()
+    repo_root = _complete_repo(tmp_path, protocol)
+    _append(
+        repo_root,
+        Path("src/manufacturing_vision_studio/e1/study_truth_v2.py"),
+        "\n" + source,
+    )
+
+    with pytest.raises(
+        StudyRetentionError,
+        match=r"protected scope reference.*CALIBRATION",
+    ):
+        scan_study_dependencies(protocol, repo_root=repo_root)
+
+
+def test_unreachable_if_expression_does_not_erase_evaluation_scope_provenance(
+    tmp_path: Path,
+) -> None:
+    source = _compiled_source(
+        "scope_alias = EvaluationScope\n"
+        "VALUE = (scope_alias := None) if False else None\n"
+        "PROTECTED = scope_alias.CALIBRATION\n"
+    )
+    protocol = load_study_protocol_v2()
+    repo_root = _complete_repo(tmp_path, protocol)
+    _append(
+        repo_root,
+        Path("src/manufacturing_vision_studio/e1/study_truth_v2.py"),
+        "\n" + source,
+    )
+
+    with pytest.raises(
+        StudyRetentionError,
+        match=r"protected scope reference.*CALIBRATION",
+    ):
+        scan_study_dependencies(protocol, repo_root=repo_root)
+
+
+def test_unreachable_if_statement_does_not_erase_plan_cases_provenance(
+    tmp_path: Path,
+) -> None:
+    source = _compiled_source(
+        "def forbidden(generator: object) -> object:\n"
+        "    planner = generator.plan_cases\n"
+        "    if False:\n"
+        "        planner = None\n"
+        "    return planner('development')\n"
+    )
+    protocol = load_study_protocol_v2()
+    repo_root = _complete_repo(tmp_path, protocol)
+    _append(repo_root, RUNNER_PATH, "\n" + source)
+
+    with pytest.raises(
+        StudyRetentionError,
+        match="plan_cases outside DevelopmentCorpusProvider",
+    ):
+        scan_study_dependencies(protocol, repo_root=repo_root)
+
+
+def test_unreachable_if_expression_does_not_erase_plan_cases_provenance(
+    tmp_path: Path,
+) -> None:
+    source = _compiled_source(
+        "def forbidden(generator: object) -> object:\n"
+        "    planner = generator.plan_cases\n"
+        "    try:\n"
+        "        VALUE = missing if False else None\n"
+        "    except NameError:\n"
+        "        planner = None\n"
+        "    missing = object()\n"
+        "    return planner('development')\n"
+    )
+    protocol = load_study_protocol_v2()
+    repo_root = _complete_repo(tmp_path, protocol)
+    _append(repo_root, RUNNER_PATH, "\n" + source)
+
+    with pytest.raises(
+        StudyRetentionError,
+        match="plan_cases outside DevelopmentCorpusProvider",
+    ):
+        scan_study_dependencies(protocol, repo_root=repo_root)
+
+
+def test_unreachable_if_expression_uses_condition_post_state_for_scope_capture(
+    tmp_path: Path,
+) -> None:
+    source = _compiled_source(
+        "scope_alias = EvaluationScope\n"
+        "dead = (lambda: scope_alias.CALIBRATION) "
+        "if (scope_alias := None) else None\n"
+    )
+    protocol = load_study_protocol_v2()
+    repo_root = _complete_repo(tmp_path, protocol)
+    _append(
+        repo_root,
+        Path("src/manufacturing_vision_studio/e1/study_truth_v2.py"),
+        "\n" + source,
+    )
+
+    scan_study_dependencies(protocol, repo_root=repo_root)
+
+
+def test_unreachable_if_expression_uses_condition_post_state_for_plan_capture(
+    tmp_path: Path,
+) -> None:
+    source = _compiled_source(
+        "def safe_after_condition(generator: object) -> None:\n"
+        "    planner = generator.plan_cases\n"
+        "    dead = (planner('development') for _ in ()) "
+        "if (planner := None) else None\n"
+    )
+    protocol = load_study_protocol_v2()
+    repo_root = _complete_repo(tmp_path, protocol)
+    _append(repo_root, RUNNER_PATH, "\n" + source)
+
+    scan_study_dependencies(protocol, repo_root=repo_root)
+
+
+def test_unreachable_if_statement_uses_condition_post_state_for_scope_capture(
+    tmp_path: Path,
+) -> None:
+    source = _compiled_source(
+        "scope_alias = EvaluationScope\n"
+        "if (scope_alias := None):\n"
+        "    deferred_capture = lambda: scope_alias.CALIBRATION\n"
+    )
+    protocol = load_study_protocol_v2()
+    repo_root = _complete_repo(tmp_path, protocol)
+    _append(
+        repo_root,
+        Path("src/manufacturing_vision_studio/e1/study_truth_v2.py"),
+        "\n" + source,
+    )
+
+    scan_study_dependencies(protocol, repo_root=repo_root)
+
+
+def test_unknown_if_expression_keeps_deferred_scope_capture_conservative(
+    tmp_path: Path,
+) -> None:
+    source = _compiled_source(
+        "scope_alias = EvaluationScope\n"
+        "flag = object()\n"
+        "deferred_capture = (lambda: scope_alias.CALIBRATION) if flag else None\n"
+    )
+    protocol = load_study_protocol_v2()
+    repo_root = _complete_repo(tmp_path, protocol)
+    _append(
+        repo_root,
+        Path("src/manufacturing_vision_studio/e1/study_truth_v2.py"),
+        "\n" + source,
+    )
+
+    with pytest.raises(
+        StudyRetentionError,
+        match=r"protected scope reference.*CALIBRATION",
+    ):
+        scan_study_dependencies(protocol, repo_root=repo_root)
+
+
+def test_unreachable_branch_still_emits_policy_facts(tmp_path: Path) -> None:
+    source = _compiled_source(
+        "if False:\n"
+        "    def forbidden() -> object:\n"
+        "        return eval('1 + 1')\n"
+    )
+    protocol = load_study_protocol_v2()
+    repo_root = _complete_repo(tmp_path, protocol)
+    _append(repo_root, RUNNER_PATH, "\n" + source)
+
+    with pytest.raises(
+        StudyRetentionError,
+        match="source capability rejected: executable-code",
+    ):
+        scan_study_dependencies(protocol, repo_root=repo_root)
+
+
+@pytest.mark.parametrize(
+    ("target_path", "source", "expected_error"),
+    (
+        pytest.param(
+            Path("src/manufacturing_vision_studio/e1/study_truth_v2.py"),
+            "scope_alias = EvaluationScope\n"
+            "if False:\n"
+            "    scope_alias = None\n"
+            "    deferred_capture = lambda: scope_alias.CALIBRATION\n",
+            r"protected scope reference.*CALIBRATION",
+            id="evaluation-scope-if-lambda",
+        ),
+        pytest.param(
+            Path("src/manufacturing_vision_studio/e1/study_truth_v2.py"),
+            "scope_alias = EvaluationScope\n"
+            "if False:\n"
+            "    scope_alias = None\n"
+            "    def deferred_capture() -> object:\n"
+            "        return scope_alias.CALIBRATION\n",
+            r"protected scope reference.*CALIBRATION",
+            id="evaluation-scope-if-function",
+        ),
+        pytest.param(
+            Path("src/manufacturing_vision_studio/e1/study_truth_v2.py"),
+            "scope_alias = EvaluationScope\n"
+            "if False:\n"
+            "    scope_alias = None\n"
+            "    deferred_capture = (scope_alias.CALIBRATION for _ in ())\n",
+            r"protected scope reference.*CALIBRATION",
+            id="evaluation-scope-if-generator",
+        ),
+        pytest.param(
+            Path("src/manufacturing_vision_studio/e1/study_truth_v2.py"),
+            "scope_alias = EvaluationScope\n"
+            "dead = ((scope_alias := None), "
+            "(lambda: scope_alias.CALIBRATION)) if False else None\n",
+            r"protected scope reference.*CALIBRATION",
+            id="evaluation-scope-ifexp-lambda",
+        ),
+        pytest.param(
+            Path("src/manufacturing_vision_studio/e1/study_truth_v2.py"),
+            "scope_alias = EvaluationScope\n"
+            "dead = ((scope_alias := None), "
+            "(scope_alias.CALIBRATION for _ in ())) if False else None\n",
+            r"protected scope reference.*CALIBRATION",
+            id="evaluation-scope-ifexp-generator",
+        ),
+        pytest.param(
+            RUNNER_PATH,
+            "def forbidden_deferred(generator: object) -> None:\n"
+            "    planner = generator.plan_cases\n"
+            "    if False:\n"
+            "        planner = None\n"
+            "        deferred_capture = lambda: planner('development')\n",
+            "plan_cases outside DevelopmentCorpusProvider",
+            id="plan-cases-if-lambda",
+        ),
+        pytest.param(
+            RUNNER_PATH,
+            "def forbidden_deferred(generator: object) -> None:\n"
+            "    planner = generator.plan_cases\n"
+            "    if False:\n"
+            "        planner = None\n"
+            "        def deferred_capture() -> object:\n"
+            "            return planner('development')\n",
+            "plan_cases outside DevelopmentCorpusProvider",
+            id="plan-cases-if-function",
+        ),
+        pytest.param(
+            RUNNER_PATH,
+            "def forbidden_deferred(generator: object) -> None:\n"
+            "    planner = generator.plan_cases\n"
+            "    if False:\n"
+            "        planner = None\n"
+            "        deferred_capture = (planner('development') for _ in ())\n",
+            "plan_cases outside DevelopmentCorpusProvider",
+            id="plan-cases-if-generator",
+        ),
+        pytest.param(
+            RUNNER_PATH,
+            "def forbidden_deferred(generator: object) -> None:\n"
+            "    planner = generator.plan_cases\n"
+            "    dead = ((planner := None), "
+            "(lambda: planner('development'))) if False else None\n",
+            "plan_cases outside DevelopmentCorpusProvider",
+            id="plan-cases-ifexp-lambda",
+        ),
+        pytest.param(
+            RUNNER_PATH,
+            "def forbidden_deferred(generator: object) -> None:\n"
+            "    planner = generator.plan_cases\n"
+            "    dead = ((planner := None), "
+            "(planner('development') for _ in ())) if False else None\n",
+            "plan_cases outside DevelopmentCorpusProvider",
+            id="plan-cases-ifexp-generator",
+        ),
+    ),
+)
+def test_unreachable_branch_rebases_deferred_policy_capture_before_dead_writes(
+    tmp_path: Path,
+    target_path: Path,
+    source: str,
+    expected_error: str,
+) -> None:
+    protocol = load_study_protocol_v2()
+    repo_root = _complete_repo(tmp_path, protocol)
+    _append(repo_root, target_path, "\n" + _compiled_source(source))
+
+    with pytest.raises(StudyRetentionError, match=expected_error):
+        scan_study_dependencies(protocol, repo_root=repo_root)
+
+
+@pytest.mark.parametrize(
+    ("target_path", "source", "expected_error"),
+    (
+        pytest.param(
+            Path("src/manufacturing_vision_studio/e1/study_truth_v2.py"),
+            "scope_alias = EvaluationScope\n"
+            "if False:\n"
+            "    deferred_capture = lambda: scope_alias.CALIBRATION\n",
+            r"protected scope reference.*CALIBRATION",
+            id="evaluation-scope-if-lambda",
+        ),
+        pytest.param(
+            RUNNER_PATH,
+            "def forbidden_deferred(generator: object) -> None:\n"
+            "    planner = generator.plan_cases\n"
+            "    dead = (planner('development') for _ in ()) if False else None\n",
+            "plan_cases outside DevelopmentCorpusProvider",
+            id="plan-cases-ifexp-generator",
+        ),
+    ),
+)
+def test_unreachable_deferred_policy_capture_without_rebinding_remains_exact(
+    tmp_path: Path,
+    target_path: Path,
+    source: str,
+    expected_error: str,
+) -> None:
+    protocol = load_study_protocol_v2()
+    repo_root = _complete_repo(tmp_path, protocol)
+    _append(repo_root, target_path, "\n" + _compiled_source(source))
+
+    with pytest.raises(StudyRetentionError, match=expected_error):
+        scan_study_dependencies(protocol, repo_root=repo_root)
+
+
+def test_live_if_statement_preserves_runtime_effects_and_raises() -> None:
+    _, result = _analyze_source(
+        "try:\n"
+        "    if True:\n"
+        "        written = 1\n"
+        "        raise RuntimeError\n"
+        "except RuntimeError:\n"
+        "    handled = 1\n"
+    )
+
+    assert len(result.final_states) == 1
+    final_state = result.final_states[0]
+    assert final_state.resolve("written").may_be_bound is True
+    assert final_state.resolve("handled").may_be_bound is True
+
+
+def test_unknown_if_condition_joins_both_runtime_effects() -> None:
+    _, result = _analyze_source(
+        "flag = object()\n"
+        "if flag:\n"
+        "    branch_value = 1\n"
+        "else:\n"
+        "    branch_value = 0\n"
+    )
+
+    assert len(result.final_states) == 1
+    branch_value = result.final_states[0].resolve("branch_value")
+    assert branch_value.may_be_bound is True
+    assert branch_value.may_be_unbound is False
+    assert branch_value.value.truth is retention_module._Truth.UNKNOWN
+
+
+def test_identity_comparison_does_not_treat_may_sys_as_exact_sys() -> None:
+    _, result = _analyze_source(
+        "import sys\n"
+        "def _runtime_false() -> bool:\n"
+        "    return False\n"
+        "carrier = sys if _runtime_false() else sys.stdout\n"
+        "VALUE = carrier is sys.stdout\n"
+    )
+    carrier = result.final_states[0].resolve("carrier").value
+    comparison = result.final_states[0].resolve("VALUE").value
+
+    assert carrier.facts.complete is True
+    assert carrier.facts.may_capabilities == frozenset({"sys-module"})
+    assert carrier.facts.identity.state == "top"
+    assert comparison.truth is retention_module._Truth.UNKNOWN
+
+
+def test_exact_sys_identity_comparison_controls_remain_folded() -> None:
+    analyzer = retention_module._SourceFlowAnalyzer(
+        source_module="sys_identity_comparison_fixture",
+        known_modules=frozenset(),
+        initializer_policy=retention_module._InitializerPolicy((), ()),
+    )
+    exact_sys_identity = retention_module._ResolvedIdentity(
+        "imported", "sys", "<module>"
+    )
+    exact_sys = retention_module._AbsValue(
+        facts=retention_module._ValueFacts(
+            may_capabilities=frozenset({"sys-module"}),
+            identity=retention_module._IdentityFact("exact", exact_sys_identity),
+        )
+    )
+    definitely_non_sys = retention_module._AbsValue()
+    may_sys = retention_module._AbsValue(
+        facts=retention_module._ValueFacts(
+            may_capabilities=frozenset({"sys-module"}),
+            identity=retention_module._IdentityFact(),
+        )
+    )
+    incomplete_sys = replace(
+        exact_sys,
+        facts=replace(exact_sys.facts, complete=False),
+    )
+    identity_top_sys = replace(
+        exact_sys,
+        facts=replace(
+            exact_sys.facts,
+            identity=retention_module._IdentityFact("top"),
+        ),
+    )
+    left_node = ast.Name(id="left", ctx=ast.Load())
+    right_node = ast.Name(id="right", ctx=ast.Load())
+
+    def compare(
+        left: object,
+        right: object,
+        operator: ast.cmpop,
+    ) -> object:
+        return analyzer._compare_pair_truth(
+            left_node,
+            right_node,
+            operator,
+            left,
+            right,
+        )
+
+    assert (
+        compare(exact_sys, definitely_non_sys, ast.Is()),
+        compare(definitely_non_sys, exact_sys, ast.Is()),
+        compare(exact_sys, definitely_non_sys, ast.IsNot()),
+        compare(definitely_non_sys, exact_sys, ast.IsNot()),
+        compare(definitely_non_sys, definitely_non_sys, ast.Is()),
+        compare(may_sys, definitely_non_sys, ast.Is()),
+        compare(may_sys, definitely_non_sys, ast.IsNot()),
+        compare(incomplete_sys, definitely_non_sys, ast.Is()),
+        compare(identity_top_sys, definitely_non_sys, ast.Is()),
+    ) == (
+        retention_module._Truth.FALSE,
+        retention_module._Truth.FALSE,
+        retention_module._Truth.TRUE,
+        retention_module._Truth.TRUE,
+        retention_module._Truth.UNKNOWN,
+        retention_module._Truth.UNKNOWN,
+        retention_module._Truth.UNKNOWN,
+        retention_module._Truth.UNKNOWN,
+        retention_module._Truth.UNKNOWN,
+    )
+
+
+@pytest.mark.parametrize(
+    ("source", "expected_truth"),
+    (
+        ("VALUE = None is None\n", retention_module._Truth.TRUE),
+        ("VALUE = None is not None\n", retention_module._Truth.FALSE),
+        ("VALUE = 1 == 1\n", retention_module._Truth.TRUE),
+        ("VALUE = 1 is 1\n", retention_module._Truth.UNKNOWN),
+    ),
+)
+def test_compare_pair_truth_preserves_python_singleton_semantics(
+    source: str,
+    expected_truth: object,
+) -> None:
+    tree = ast.parse(source)
+    analyzer = retention_module._SourceFlowAnalyzer(
+        source_module="source_flow_stats_fixture",
+        known_modules=frozenset(),
+        initializer_policy=retention_module._InitializerPolicy((), ()),
+    )
+    result = analyzer.analyze(tree)
+    value = result.final_states[0].resolve("VALUE").value
+
+    assert value.truth is expected_truth
+
+
+def test_compare_short_circuit_keeps_real_sys_carrier_visible_to_public_scanner(
+    tmp_path: Path,
+) -> None:
+    source = (
+        "import sys as carrier\n"
+        "FLAG = 1 is True is (carrier := carrier.stdout)\n"
+        "REGISTRY = carrier.modules\n"
+    )
+    code = _compile_without_emitting_warnings(source)
+    namespace: dict[str, object] = {}
+    exec(code, namespace)
+    assert namespace["FLAG"] is False
+    assert namespace["carrier"] is sys
+
+    protocol = load_study_protocol_v2()
+    repo_root = _complete_repo(tmp_path, protocol)
+    _append(repo_root, RUNNER_PATH, "\n" + source)
+
+    with pytest.raises(
+        StudyRetentionError,
+        match="source capability rejected: import-registry",
+    ):
+        scan_study_dependencies(protocol, repo_root=repo_root)
+
+
+@pytest.mark.parametrize(
+    ("source", "expected_error_categories"),
+    (
+        (
+            "import sys as carrier\n"
+            "VALUE = 0 > 1 < (carrier := carrier.stdout)\n"
+            "REGISTRY = carrier.modules\n",
+            ("import-registry",),
+        ),
+        (
+            "import sys\n"
+            "carrier = sys.stdout\n"
+            "VALUE = 0 < 1 < (1 if (carrier := sys) else 0)\n"
+            "REGISTRY = carrier.modules\n",
+            ("import-registry",),
+        ),
+        (
+            "import sys as carrier\n"
+            "VALUE = 0 > 1 < ((carrier := carrier.stdout) or eval('1+1'))\n"
+            "REGISTRY = carrier.modules\n",
+            ("executable-code", "import-registry"),
+        ),
+    ),
+)
+def test_chained_compare_short_circuit_preserves_state_and_policy(
+    source: str,
+    expected_error_categories: tuple[str, ...],
+) -> None:
+    _, result = _analyze_source(source)
+    carrier = result.final_states[0].resolve("carrier").value
+    errors = "\n".join(sorted(result.facts.closure_errors))
+
+    assert carrier.facts.may_capabilities == frozenset({"sys-module"})
+    for category in expected_error_categories:
+        assert category in errors
+
+
 @pytest.mark.parametrize(
     ("source", "expected_truth", "expected_outcomes", "may_iteration_raise"),
     (
@@ -5161,7 +6986,7 @@ def test_analysis_stats_are_canonical_for_straight_line_dunder_chains(
         strict_state_updates=0,
         worklist_pops=0,
         max_updates_per_program_point=0,
-        computed_height_bound=69,
+        computed_height_bound=75,
     )
     assert stats.expression_transfers <= 2 * syntax_nodes
     assert stats.max_updates_per_program_point <= stats.computed_height_bound
@@ -5217,7 +7042,7 @@ def test_branch_state_join_uses_canonical_program_point_counters() -> None:
         strict_state_updates=1,
         worklist_pops=0,
         max_updates_per_program_point=1,
-        computed_height_bound=69,
+        computed_height_bound=75,
     )
 
 
@@ -5233,7 +7058,7 @@ def test_retained_loop_point_growth_uses_canonical_update_counters() -> None:
     assert stats.state_join_attempts == 6
     assert stats.strict_state_updates == 2
     assert stats.max_updates_per_program_point == 1
-    assert stats.computed_height_bound == 137
+    assert stats.computed_height_bound == 149
     assert stats.max_updates_per_program_point <= stats.computed_height_bound
     assert stats.worklist_pops <= stats.program_points * (
         stats.computed_height_bound + 1
@@ -5283,4 +7108,4 @@ def test_computed_height_uses_one_real_program_point_shape() -> None:
         "nested = lambda: (lambda: None)\n"
     )
 
-    assert result.stats.computed_height_bound == 807
+    assert result.stats.computed_height_bound == 879

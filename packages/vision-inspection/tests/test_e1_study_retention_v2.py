@@ -10,6 +10,7 @@ from types import MappingProxyType
 from typing import cast
 
 import pytest
+from e1_source_fixture import study_fixture_bytes
 
 from manufacturing_vision_studio.canonical import (
     canonical_json_bytes,
@@ -207,7 +208,7 @@ def _copy_projection(repo_root: Path, protocol: StudyProtocolV2) -> None:
         elif relative == "configs/evaluation/e1-feasibility-study.v1.json":
             payload = canonical_json_bytes(protocol.document)
         else:
-            payload = (PROJECT_ROOT / relative).read_bytes()
+            payload = study_fixture_bytes(relative)
         _write(destination, payload)
 
 
@@ -561,8 +562,8 @@ def test_projection_and_lineage_route_every_git_call_through_sanitized_helper(
     assert evidence_commit == retention_fixture.evidence_commit
 
 
-def test_real_historical_selection_and_v1_history_are_hold() -> None:
-    audit = verify_historical_hold(load_study_protocol_v2())
+def test_real_historical_selection_and_v1_history_are_hold(frozen_e1_checkout: Path) -> None:
+    audit = verify_historical_hold(load_study_protocol_v2(), repo_root=frozen_e1_checkout)
 
     assert audit.selection_raw_sha256 == (
         "32868450a349379e8e548854217c69035b7972ab75acc7f02295e5fae8a76242"
@@ -576,14 +577,17 @@ def test_real_historical_selection_and_v1_history_are_hold() -> None:
     assert audit.v1_history_artifact_count == 9
 
 
-def test_retention_local_v1_history_matches_legacy_public_verifier() -> None:
-    assert retention_module._verify_e1_v1_history_local(PROJECT_ROOT) == (
+def test_retention_local_v1_history_matches_legacy_public_verifier(
+    frozen_e1_checkout: Path,
+) -> None:
+    assert retention_module._verify_e1_v1_history_local(frozen_e1_checkout) == (
         legacy_protocol_module.verify_e1_v1_history()
     )
 
 
 def test_retention_local_v1_history_ignores_poisoned_legacy_verifier(
     monkeypatch: pytest.MonkeyPatch,
+    frozen_e1_checkout: Path,
 ) -> None:
     def poisoned_verifier(*_args: object, **_kwargs: object) -> dict[str, object]:
         raise AssertionError("legacy public verifier must not be called")
@@ -594,7 +598,7 @@ def test_retention_local_v1_history_ignores_poisoned_legacy_verifier(
         poisoned_verifier,
     )
 
-    assert retention_module._verify_e1_v1_history_local(PROJECT_ROOT) == {
+    assert retention_module._verify_e1_v1_history_local(frozen_e1_checkout) == {
         "verdict": "HOLD",
         "artifact_count": 9,
     }

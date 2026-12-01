@@ -138,7 +138,31 @@ _EXPECTED_KINDS = {
     **{path: "file" for path in _RETAINED_FILES},
 }
 _ARTIFACT_VERIFICATION_DEPENDENCIES: Mapping[str, tuple[str, ...]] = MappingProxyType(
-    {"report.md": ("decision.json",)}
+    {
+        "retention-audit.json": ("implementation-validation.json",),
+        "phase-1-execution-claim.json": ("retention-audit.json",),
+        "known-transform-diagnostic-108.json": (
+            "retention-audit.json",
+            "phase-1-execution-claim.json",
+        ),
+        "scope-audit.json": (
+            "retention-audit.json",
+            "known-transform-diagnostic-108.json",
+        ),
+        "feature-ownership-oracle.json": (
+            "scope-audit.json",
+            "known-transform-diagnostic-108.json",
+        ),
+        "phase-2-execution-claim.json": ("feature-ownership-oracle.json",),
+        "known-transform-development-120.json": (
+            "retention-audit.json",
+            "known-transform-diagnostic-108.json",
+            "scope-audit.json",
+            "feature-ownership-oracle.json",
+            "phase-2-execution-claim.json",
+        ),
+        "report.md": ("decision.json",),
+    }
 )
 _VALIDATION_OUTPUT_LIMIT_BYTES = 4 * 1024 * 1024
 _ALLOWED_NEXT_ACTIONS = {
@@ -351,11 +375,17 @@ def _inspect_open_store(
         except StudyArtifactError:
             invalid_json.append(path)
     if invalid_json:
-        return _invalid_state(
+        invalid = _invalid_state(
             ("ARTIFACT_VERIFICATION_FAILED",),
             present_paths=present,
             invalid_paths=tuple(invalid_json),
             verified_json=verified,
+        )
+        return _verify_invalid_terminal_projection(
+            protocol,
+            store,
+            invalid,
+            present_set,
         )
     relationship_reasons = _relationship_reasons(present_set, retained_present)
     if relationship_reasons:
@@ -427,7 +457,7 @@ def _inspect_open_store(
             terminal_decision = "TRANSFORM_ESTIMATION_LIMITED"
             reasons = ("DEVELOPMENT_MODE_PASSED",)
     if (phase2_claim or phase2_result) and not phase2_prerequisites_met:
-        return _invalid_state(
+        invalid = _invalid_state(
             ("UNAUTHORIZED_PHASE2_ARTIFACT",),
             present_paths=present,
             invalid_paths=tuple(
@@ -439,6 +469,12 @@ def _inspect_open_store(
                 if path in present_set
             ),
             verified_json=verified,
+        )
+        return _verify_invalid_terminal_projection(
+            protocol,
+            store,
+            invalid,
+            present_set,
         )
     if "decision.json" in present_set:
         if terminal_decision == "PENDING" or not _decision_matches_state(
@@ -1524,35 +1560,17 @@ class StudyRunner:
             repo_root=self.repo_root,
             store=self._store,
         )
-        if (not state.status.study_valid) or (
-            "implementation-validation.json" not in state.verified_json
-        ):
-            return state
-        store, owned = self._read_store()
+        if "implementation-validation.json" not in state.verified_json:
+            if not state.present_paths:
+                return state
+            return _invalid_state(
+                state.status.reasons or ("ARTIFACT_VERIFICATION_FAILED",),
+                present_paths=state.present_paths,
+                invalid_paths=state.present_paths,
+                verified_json=state.verified_json,
+            )
         try:
-            store.verify_lexical_root_identity()
-            verify_implementation_validation(
-                self.protocol,
-                store,
-                repo_root=self.repo_root,
-            )
-            evidence_commit: str | None = None
-            if "retention-audit.json" in state.present_paths:
-                retention = verify_retention_audit(
-                    self.protocol,
-                    store,
-                    repo_root=self.repo_root,
-                )
-                evidence_commit = retention.evidence_commit
-            _verify_git_lineage(
-                self.protocol,
-                repo_root=self.repo_root,
-                execution_commit=_state_execution_commit(state),
-                evidence_commit=evidence_commit,
-                require_clean=False,
-                allow_retained_input_copies=True,
-            )
-            store.verify_lexical_root_identity()
+            self._verify_trusted_evidence(state)
             return state
         except StudyRetentionError as exc:
             del exc
@@ -1573,9 +1591,6 @@ class StudyRunner:
                 present_paths=state.present_paths,
                 invalid_paths=state.present_paths,
             )
-        finally:
-            if owned:
-                store.close()
 
     def finalize(self) -> StudyArtifactRecord:
         """Publish one terminal decision, then its deterministic human projection."""
@@ -1588,11 +1603,14 @@ class StudyRunner:
         decision = state.status.terminal_decision
         if decision == "PENDING":
             raise StudyStateError("PENDING study evidence cannot be finalized")
+        self._require_finalization_evidence(state)
 
         existing = state.verified_json.get("decision.json")
         if existing is not None:
             if "decision.json" in state.invalid_paths:
                 raise StudyStateError("existing terminal decision is invalid")
+            if "report.md" in state.present_paths and "report.md" in state.invalid_paths:
+                raise StudyStateError("existing terminal report is invalid")
             if "report.md" not in state.present_paths:
                 store, owned = self._write_store()
                 try:
@@ -1673,6 +1691,53 @@ class StudyRunner:
         finally:
             if owned:
                 store.close()
+
+    def _verify_trusted_evidence(self, state: VerifiedStudyState) -> None:
+        """Deeply verify the immutable evidence anchors and their Git lineage."""
+
+        store, owned = self._read_store()
+        try:
+            store.verify_lexical_root_identity()
+            validation = verify_implementation_validation(
+                self.protocol,
+                store,
+                repo_root=self.repo_root,
+            )
+            evidence_commit: str | None = None
+            if "retention-audit.json" in state.present_paths:
+                retention = verify_retention_audit(
+                    self.protocol,
+                    store,
+                    repo_root=self.repo_root,
+                )
+                evidence_commit = retention.evidence_commit
+            _verify_git_lineage(
+                self.protocol,
+                repo_root=self.repo_root,
+                execution_commit=validation.execution_commit,
+                evidence_commit=evidence_commit,
+                require_clean=False,
+                allow_retained_input_copies=True,
+            )
+            store.verify_lexical_root_identity()
+        finally:
+            if owned:
+                store.close()
+
+    def _require_finalization_evidence(self, state: VerifiedStudyState) -> None:
+        try:
+            self._verify_trusted_evidence(state)
+        except (
+            StudyArtifactError,
+            StudyRetentionError,
+            StudyStateError,
+            TypeError,
+            ValueError,
+            KeyError,
+        ) as exc:
+            raise StudyStateError(
+                "study finalization evidence verification failed"
+            ) from exc
 
     def validate_implementation(self) -> StudyArtifactRecord:
         """Run and publish the fixed implementation-validation transaction once."""

@@ -1,9 +1,41 @@
 # E1 feasibility-separability study operator guide
 
-This study has a fixed command surface and writes only beneath
-`docs/evaluation/results/e1-feasibility-study`. Run it from the repository root
-on the reviewed study commit. The commands accept no path, mode, seed, or phase
-overrides.
+### Replay in FreeCAD Automation
+
+From `packages/vision-inspection/` in a full clone, run `uv sync --all-groups --locked`,
+then `make verify-e1-history`. The command reconstructs Vision commit
+`932fd7c283514cc3a11415281a9357c665a686c6` from the local FreeCAD Git history in a
+temporary repository. It authenticates the original annotated `v0.1.0` object
+`67bd8af8d6bfdbcb5ff2654fd37b797dc7c75f3d`, checks the imported protocols and
+evidence bytes, verifies all nine v1 artifacts, and replays the embedded v2
+candidate audit with the original implementation. The full v1 result is
+`CALIBRATION_HOLD` with zero held-out inferences. The v2 result is `HOLD` with
+no selected candidate. New CAD runs record their own commit and worktree state.
+
+`make prepare-e1-study` retains a standalone copy in `tmp/e1-study-932fd7c/`.
+Use `E1_STUDY_DIR` to choose a new directory. It includes the complete original
+history and restores both Phase 0 candidate inputs from the authenticated
+selection payloads. Existing destinations are refused. After Python dependencies
+are installed, preparation and verification use local files and Git objects.
+This also works for a single-branch clone without tags. Shallow clones require
+the history of the FreeCAD integration branch before historical replay.
+
+The frozen protocol measures its own source and dependencies, including the
+original registry and evidence service. Its live candidate loader rejects the
+modified CAD implementation. For study-phase commands, enter the prepared
+directory and use its Makefile and reviewed toolchain. The historical study
+enforces the original executable lookup paths, validation timeouts and linear
+evidence-commit rules. A new implementation requires a separately evaluated
+candidate before it can receive release credit.
+
+`make evaluate-e1-mini` and `make evaluate-e1-full` in the integrated package
+run the current implementation. Use `make verify-e1-results` to verify the
+generated artifacts. The manual CI release-candidate run requires `--require-pass`
+for both profiles. The regular CI historical replay checks the preserved HOLD.
+
+The feasibility study writes to `docs/evaluation/results/e1-feasibility-study`
+inside its standalone repository. Its phase commands accept no path, mode, seed,
+or phase overrides.
 
 ## Declared source dependency closure
 

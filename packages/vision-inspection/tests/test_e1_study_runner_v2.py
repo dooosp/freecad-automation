@@ -419,6 +419,76 @@ def test_partial_retained_packet_is_permanently_invalid(tmp_path: Path) -> None:
     )
 
 
+@pytest.mark.parametrize(
+    ("case_name", "expected_reason"),
+    (
+        ("inventory-invalid", "ARTIFACT_INVENTORY_INVALID"),
+        ("malformed-validation-anchor", "ARTIFACT_VERIFICATION_FAILED"),
+    ),
+)
+def test_verify_zeroes_credit_for_nonempty_early_invalid_packet_without_validation_anchor(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    case_name: str,
+    expected_reason: str,
+) -> None:
+    runner = _runner(tmp_path)
+    artifact_root = runner.protocol.artifact_root
+    retained = artifact_root / "retained-inputs"
+    retained.mkdir(parents=True)
+    candidate_a_path = retained / "candidate-a.json"
+    candidate_a_path.write_bytes(b'{"candidate":"A"}')
+    if case_name == "inventory-invalid":
+        artifact_root.joinpath("unknown.tmp").write_bytes(b"stale")
+    else:
+        artifact_root.joinpath("implementation-validation.json").write_bytes(b"{")
+
+    before = {
+        path.relative_to(artifact_root).as_posix(): path.read_bytes()
+        for path in sorted(artifact_root.rglob("*"))
+        if path.is_file()
+    }
+    deep_calls = 0
+    publish_calls = 0
+
+    def forbid_deep_verification(*args: object, **kwargs: object) -> None:
+        nonlocal deep_calls
+        del args, kwargs
+        deep_calls += 1
+        raise AssertionError("validation-anchor-free packets must not deep-verify")
+
+    def forbid_publication(*args: object, **kwargs: object) -> object:
+        nonlocal publish_calls
+        del args, kwargs
+        publish_calls += 1
+        raise AssertionError("verify() must remain read-only")
+
+    monkeypatch.setattr(StudyRunner, "_verify_trusted_evidence", forbid_deep_verification)
+    monkeypatch.setattr(StudyArtifactStore, "publish_json", forbid_publication)
+    monkeypatch.setattr(StudyArtifactStore, "publish_bytes", forbid_publication)
+
+    state = runner._public_state()
+    report = runner.verify()
+    after = {
+        path.relative_to(artifact_root).as_posix(): path.read_bytes()
+        for path in sorted(artifact_root.rglob("*"))
+        if path.is_file()
+    }
+
+    assert deep_calls == 0
+    assert publish_calls == 0
+    assert before == after
+    assert state.status.study_valid is False
+    assert state.status.terminal_decision == "STUDY_INVALID"
+    assert state.status.reasons == (expected_reason,)
+    assert state.present_paths == tuple(before)
+    assert state.invalid_paths == state.present_paths
+    assert state.verified_paths == ()
+    assert report.status == state.status
+    assert report.verified_paths == ()
+    assert report.verify_rate == 0.0
+
+
 def test_orphaned_phase1_claim_is_terminal_and_never_removed(tmp_path: Path) -> None:
     runner = _runner(tmp_path)
     protocol = runner.protocol
@@ -964,13 +1034,21 @@ def test_reviewed_production_lookup_finds_real_checkout_tools() -> None:
         expected_name="node",
     )
 
-    assert uv_path == _ACCOUNT_HOME / ".local/bin/uv"
-    assert npm_path == Path("/opt/homebrew/bin/npm")
-    assert node_path == Path("/opt/homebrew/bin/node")
-    assert environment["PATH"] == (
-        f"{_ACCOUNT_HOME.as_posix()}/.local/bin:/opt/homebrew/bin:"
-        "/usr/bin:/bin:/usr/sbin:/sbin"
+    reviewed_roots = frozenset(_REVIEWED_PRODUCTION_LOOKUP_PATH.split(":"))
+    assert uv_path.name == "uv"
+    assert npm_path.name == "npm"
+    assert node_path.name == "node"
+    assert uv_path.parent.as_posix() in reviewed_roots
+    assert npm_path.parent.as_posix() in reviewed_roots
+    assert node_path.parent.as_posix() in reviewed_roots
+
+    executable_parents = tuple(
+        dict.fromkeys((uv_path.parent.as_posix(), npm_path.parent.as_posix()))
     )
+    assert environment["PATH"] == ":".join(
+        (*executable_parents, "/usr/bin", "/bin", "/usr/sbin", "/sbin")
+    )
+    assert node_path.parent.as_posix() in environment["PATH"].split(":")
 
 
 @pytest.mark.parametrize("tool_state", ("missing", "unusable"))
@@ -2117,6 +2195,7 @@ def _publish_semantic_packet(
     *,
     tamper_diagnostic_reduction: bool = False,
     include_decision: bool = True,
+    oracle_passed: bool = True,
     scope_mutation: Callable[[dict[str, object]], None] | None = None,
 ) -> StudyRunner:
     protocol = replace(load_study_protocol_v2(), artifact_root=tmp_path / "artifacts")
@@ -2213,7 +2292,10 @@ def _publish_semantic_packet(
             expected_record_type="scope_audit",
         )
 
-        oracle_document = minimal_valid_feature_oracle_record(protocol)
+        oracle_document = minimal_valid_feature_oracle_record(
+            protocol,
+            passed=oracle_passed,
+        )
         _bind_result_envelope(
             oracle_document,
             validation,
@@ -2297,8 +2379,47 @@ def _publish_semantic_packet(
     return StudyRunner(protocol, repo_root=tmp_path)
 
 
+def _seal_invalid_projection(
+    runner: StudyRunner,
+    state: VerifiedStudyState,
+    *,
+    repo_root: Path,
+) -> None:
+    assert state.status.study_valid is False
+    assert state.status.terminal_decision == "STUDY_INVALID"
+    decision_document = runner_module._decision_document(
+        runner.protocol,
+        state,
+        "STUDY_INVALID",
+    )
+    store = StudyArtifactStore.open_existing(
+        runner.protocol.artifact_root,
+        allowed_root=repo_root,
+    )
+    assert store is not None
+    try:
+        store.publish_json("decision.json", decision_document)
+        decision = store.verify_json_result(
+            "decision.json",
+            expected_record_type="decision",
+        )
+        store.publish_bytes(
+            "report.md",
+            runner_module._decision_report(decision.document),
+            media_type="text/markdown; charset=utf-8",
+        )
+    finally:
+        store.close()
+
+
+def _seal_current_invalid_projection(runner: StudyRunner, *, repo_root: Path) -> None:
+    state = runner_module.inspect_state(runner.protocol, repo_root=repo_root)
+    _seal_invalid_projection(runner, state, repo_root=repo_root)
+
+
 def test_verify_does_not_credit_report_when_decision_json_is_malformed(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     runner = _publish_semantic_packet(tmp_path)
     decision_path = runner.protocol.artifact_root / "decision.json"
@@ -2309,6 +2430,7 @@ def test_verify_does_not_credit_report_when_decision_json_is_malformed(
         )
     )
     decision_path.write_bytes(b"{")
+    deep_calls = _patch_successful_finalization_evidence(monkeypatch)
 
     state = runner_module.inspect_state(runner.protocol, repo_root=tmp_path)
     report = runner.verify()
@@ -2321,6 +2443,105 @@ def test_verify_does_not_credit_report_when_decision_json_is_malformed(
     assert "report.md" not in state.verified_paths
     assert report.verified_paths == state.verified_paths
     assert report.verify_rate == len(state.verified_paths) / len(state.present_paths)
+    assert deep_calls == ["validation", "retention", "lineage"]
+
+
+@pytest.mark.parametrize(
+    ("malformed_path", "expected_invalid"),
+    (
+        (
+            "implementation-validation.json",
+            {
+                "implementation-validation.json",
+                "retention-audit.json",
+                "phase-1-execution-claim.json",
+                "known-transform-diagnostic-108.json",
+                "scope-audit.json",
+                "feature-ownership-oracle.json",
+                "phase-2-execution-claim.json",
+                "known-transform-development-120.json",
+                "decision.json",
+                "report.md",
+            },
+        ),
+        (
+            "retention-audit.json",
+            {
+                "retention-audit.json",
+                "phase-1-execution-claim.json",
+                "known-transform-diagnostic-108.json",
+                "scope-audit.json",
+                "feature-ownership-oracle.json",
+                "phase-2-execution-claim.json",
+                "known-transform-development-120.json",
+                "decision.json",
+                "report.md",
+            },
+        ),
+        (
+            "known-transform-diagnostic-108.json",
+            {
+                "known-transform-diagnostic-108.json",
+                "scope-audit.json",
+                "feature-ownership-oracle.json",
+                "phase-2-execution-claim.json",
+                "known-transform-development-120.json",
+                "decision.json",
+                "report.md",
+            },
+        ),
+        (
+            "known-transform-development-120.json",
+            {
+                "known-transform-development-120.json",
+                "decision.json",
+                "report.md",
+            },
+        ),
+    ),
+)
+def test_malformed_upstream_json_invalidates_stale_derived_decision_and_report(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    malformed_path: str,
+    expected_invalid: set[str],
+) -> None:
+    runner = _publish_semantic_packet(tmp_path)
+    artifact_root = runner.protocol.artifact_root
+    decision_path = artifact_root / "decision.json"
+    report_path = artifact_root / "report.md"
+    report_path.write_bytes(
+        runner_module._decision_report(
+            cast(dict[str, object], json.loads(decision_path.read_bytes()))
+        )
+    )
+    (artifact_root / malformed_path).write_bytes(b"{")
+    deep_calls = _patch_successful_finalization_evidence(monkeypatch)
+
+    state = runner_module.inspect_state(runner.protocol, repo_root=tmp_path)
+    report = runner.verify()
+
+    assert state.status.study_valid is False
+    assert state.status.terminal_decision == "STUDY_INVALID"
+    assert state.status.reasons == ("ARTIFACT_VERIFICATION_FAILED",)
+    assert len(state.invalid_paths) == len(expected_invalid)
+    assert set(state.invalid_paths) == expected_invalid
+    assert len(state.present_paths) == 14
+    assert len(state.verified_paths) == 14 - len(expected_invalid)
+    assert malformed_path not in state.verified_paths
+    assert "decision.json" not in state.verified_paths
+    assert "report.md" not in state.verified_paths
+    if malformed_path == "implementation-validation.json":
+        assert report.verified_paths == ()
+        assert report.verify_rate == 0.0
+    else:
+        assert report.verified_paths == state.verified_paths
+        assert report.verify_rate == pytest.approx((14 - len(expected_invalid)) / 14)
+    assert deep_calls == (
+        []
+        if malformed_path == "implementation-validation.json"
+        else ["validation", "retention", "lineage"]
+    )
 
 
 def test_semantic_inspection_accepts_complete_schema_valid_packet(tmp_path: Path) -> None:
@@ -2535,7 +2756,8 @@ def test_status_and_verify_use_read_only_verifiers_without_execution_seams(
     monkeypatch.setattr(
         runner_module,
         "verify_implementation_validation",
-        lambda *args, **kwargs: calls.append("validation") or SimpleNamespace(),
+        lambda *args, **kwargs: calls.append("validation")
+        or SimpleNamespace(execution_commit="e" * 40),
     )
     monkeypatch.setattr(
         runner_module,
@@ -2662,6 +2884,148 @@ def test_status_and_verify_reject_mutated_retained_copy(
         fixture.store.close()
 
 
+@pytest.mark.parametrize(
+    ("invalid_case", "deep_failure", "expected_present", "expected_shallow_verified"),
+    (
+        ("missing_retained_candidate", "retention", 13, 3),
+        ("semantic_invalid_with_mutated_retained_candidate", "retention", 14, 6),
+        ("semantic_invalid_with_bad_lineage", "lineage", 14, 6),
+    ),
+)
+def test_verify_deeply_rejects_validation_anchored_invalid_terminal_evidence(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    invalid_case: str,
+    deep_failure: str,
+    expected_present: int,
+    expected_shallow_verified: int,
+) -> None:
+    runner = _publish_semantic_packet(
+        tmp_path,
+        tamper_diagnostic_reduction=invalid_case.startswith("semantic_invalid"),
+        include_decision=False,
+    )
+    candidate_a = runner.protocol.artifact_root / "retained-inputs/candidate-a.json"
+    if invalid_case == "missing_retained_candidate":
+        candidate_a.unlink()
+    elif invalid_case == "semantic_invalid_with_mutated_retained_candidate":
+        candidate_a.write_bytes(b'{"candidate":"A","outcome":"FORGED"}')
+    _seal_current_invalid_projection(runner, repo_root=tmp_path)
+
+    shallow = runner_module.inspect_state(runner.protocol, repo_root=tmp_path)
+    assert len(shallow.present_paths) == expected_present
+    assert len(shallow.verified_paths) == expected_shallow_verified
+    assert "decision.json" in shallow.verified_paths
+    assert "report.md" in shallow.verified_paths
+
+    deep_calls: list[str] = []
+
+    def verify_validation(*args: object, **kwargs: object) -> SimpleNamespace:
+        del args, kwargs
+        deep_calls.append("validation")
+        return SimpleNamespace(execution_commit="f" * 40)
+
+    def verify_retention(*args: object, **kwargs: object) -> SimpleNamespace:
+        del args, kwargs
+        deep_calls.append("retention")
+        if deep_failure == "retention":
+            raise runner_module.StudyRetentionError("retained evidence is untrusted")
+        return SimpleNamespace(evidence_commit="e" * 40)
+
+    def verify_lineage(*args: object, **kwargs: object) -> str:
+        del args, kwargs
+        deep_calls.append("lineage")
+        if deep_failure == "lineage":
+            raise StudyStateError("retained evidence lineage changed")
+        return "e" * 40
+
+    monkeypatch.setattr(runner_module, "verify_implementation_validation", verify_validation)
+    monkeypatch.setattr(runner_module, "verify_retention_audit", verify_retention)
+    monkeypatch.setattr(runner_module, "_verify_git_lineage", verify_lineage)
+
+    report = runner.verify()
+
+    expected_calls = ["validation", "retention"]
+    if deep_failure == "lineage":
+        expected_calls.append("lineage")
+    assert deep_calls == expected_calls
+    assert report.verified_paths == ()
+    assert report.verify_rate == 0.0
+    assert report.status.study_valid is False
+    assert report.status.terminal_decision == "STUDY_INVALID"
+    assert report.status.reasons == ("ARTIFACT_VERIFICATION_FAILED",)
+
+
+def test_unauthorized_phase2_rejects_mismatched_invalid_terminal_projection(
+    tmp_path: Path,
+) -> None:
+    runner = _publish_semantic_packet(
+        tmp_path,
+        include_decision=False,
+        oracle_passed=False,
+    )
+
+    actual = runner_module.inspect_state(runner.protocol, repo_root=tmp_path)
+
+    assert actual.status.study_valid is False
+    assert actual.status.terminal_decision == "STUDY_INVALID"
+    assert actual.status.reasons == ("UNAUTHORIZED_PHASE2_ARTIFACT",)
+    expected_phase2_invalid = actual.invalid_paths
+    assert expected_phase2_invalid == (
+        "known-transform-development-120.json",
+        "phase-2-execution-claim.json",
+    )
+
+    forged = replace(actual, invalid_paths=())
+    _seal_invalid_projection(runner, forged, repo_root=tmp_path)
+
+    after = runner_module.inspect_state(runner.protocol, repo_root=tmp_path)
+    expected_invalid = tuple(
+        path
+        for path in after.present_paths
+        if path in {*expected_phase2_invalid, "decision.json", "report.md"}
+    )
+
+    assert after.status.study_valid is False
+    assert after.status.terminal_decision == "STUDY_INVALID"
+    assert after.status.reasons == ("UNAUTHORIZED_PHASE2_ARTIFACT",)
+    assert after.invalid_paths == expected_invalid
+    assert "decision.json" not in after.verified_paths
+    assert "report.md" not in after.verified_paths
+
+
+def test_unauthorized_phase2_accepts_honestly_sealed_invalid_terminal_projection(
+    tmp_path: Path,
+) -> None:
+    runner = _publish_semantic_packet(
+        tmp_path,
+        include_decision=False,
+        oracle_passed=False,
+    )
+
+    actual = runner_module.inspect_state(runner.protocol, repo_root=tmp_path)
+
+    assert actual.status.study_valid is False
+    assert actual.status.terminal_decision == "STUDY_INVALID"
+    assert actual.status.reasons == ("UNAUTHORIZED_PHASE2_ARTIFACT",)
+    expected_phase2_invalid = actual.invalid_paths
+    assert expected_phase2_invalid == (
+        "known-transform-development-120.json",
+        "phase-2-execution-claim.json",
+    )
+
+    _seal_invalid_projection(runner, actual, repo_root=tmp_path)
+
+    after = runner_module.inspect_state(runner.protocol, repo_root=tmp_path)
+
+    assert after.status.study_valid is False
+    assert after.status.terminal_decision == "STUDY_INVALID"
+    assert after.status.reasons == ("UNAUTHORIZED_PHASE2_ARTIFACT",)
+    assert after.invalid_paths == expected_phase2_invalid
+    assert "decision.json" in after.verified_paths
+    assert "report.md" in after.verified_paths
+
+
 def test_finalize_rejects_pending_without_creating_artifacts(tmp_path: Path) -> None:
     runner = _runner(tmp_path, root_name="missing-artifacts")
 
@@ -2671,11 +3035,234 @@ def test_finalize_rejects_pending_without_creating_artifacts(tmp_path: Path) -> 
     assert not runner.protocol.artifact_root.exists()
 
 
+def _patch_successful_finalization_evidence(
+    monkeypatch: pytest.MonkeyPatch,
+) -> list[str]:
+    calls: list[str] = []
+
+    def verify_validation(*args: object, **kwargs: object) -> SimpleNamespace:
+        del args, kwargs
+        calls.append("validation")
+        return SimpleNamespace(execution_commit="f" * 40)
+
+    def verify_retention(*args: object, **kwargs: object) -> SimpleNamespace:
+        del args, kwargs
+        calls.append("retention")
+        return SimpleNamespace(execution_commit="f" * 40, evidence_commit="e" * 40)
+
+    def verify_lineage(*args: object, **kwargs: object) -> str:
+        del args
+        assert kwargs["execution_commit"] == "f" * 40
+        assert kwargs["evidence_commit"] == "e" * 40
+        assert kwargs["require_clean"] is False
+        calls.append("lineage")
+        return "e" * 40
+
+    monkeypatch.setattr(runner_module, "verify_implementation_validation", verify_validation)
+    monkeypatch.setattr(runner_module, "verify_retention_audit", verify_retention)
+    monkeypatch.setattr(runner_module, "_verify_git_lineage", verify_lineage)
+    return calls
+
+
+def test_finalize_rejects_deeply_forged_validation_before_publication(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runner = _publish_semantic_packet(tmp_path, include_decision=False)
+    validation_path = runner.protocol.artifact_root / "implementation-validation.json"
+    document = cast(dict[str, object], json.loads(validation_path.read_bytes()))
+    payload = cast(dict[str, object], document["payload"])
+    commands = cast(list[dict[str, object]], payload["commands"])
+    commands[0]["argv"] = ["uv", "run", "pytest", "tests/forged-validation.py"]
+    validation_path.write_bytes(
+        runner_module._canonical_json_bytes(finalize_study_record(document))
+    )
+    snapshot = RepositorySnapshot(
+        "f" * 40,
+        (),
+        _projection(runner.protocol.implementation_projection_paths()),
+    )
+    monkeypatch.setattr(
+        StudyRunner,
+        "_require_finalization_preflight",
+        lambda *args, **kwargs: snapshot,
+    )
+    monkeypatch.setattr(
+        StudyRunner,
+        "_require_phase_publication_state",
+        lambda *args, **kwargs: None,
+    )
+    deep_calls: list[str] = []
+
+    def reject_validation(*args: object, **kwargs: object) -> object:
+        del args, kwargs
+        deep_calls.append("validation")
+        raise runner_module.StudyRetentionError("forged validation evidence")
+
+    monkeypatch.setattr(
+        runner_module,
+        "verify_implementation_validation",
+        reject_validation,
+    )
+
+    with pytest.raises(StudyStateError, match=r"finalization.*evidence"):
+        runner.finalize()
+
+    assert deep_calls == ["validation"]
+    assert not runner.protocol.artifact_root.joinpath("decision.json").exists()
+    assert not runner.protocol.artifact_root.joinpath("report.md").exists()
+
+
+@pytest.mark.parametrize(
+    "terminal_projection",
+    ("new_decision", "missing_report", "idempotent"),
+)
+def test_finalize_rejects_mutated_retained_copy_before_terminal_projection_use(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    terminal_projection: str,
+) -> None:
+    include_decision = terminal_projection != "new_decision"
+    runner = _publish_semantic_packet(tmp_path, include_decision=include_decision)
+    artifact_root = runner.protocol.artifact_root
+    decision_path = artifact_root / "decision.json"
+    report_path = artifact_root / "report.md"
+    if terminal_projection == "idempotent":
+        report_path.write_bytes(
+            runner_module._decision_report(
+                cast(dict[str, object], json.loads(decision_path.read_bytes()))
+            )
+        )
+    expected_decision = decision_path.read_bytes() if decision_path.exists() else None
+    expected_report = report_path.read_bytes() if report_path.exists() else None
+    artifact_root.joinpath("retained-inputs/candidate-a.json").write_bytes(
+        b'{"candidate":"A","outcome":"FORGED"}'
+    )
+    snapshot = RepositorySnapshot(
+        "f" * 40,
+        (),
+        _projection(runner.protocol.implementation_projection_paths()),
+    )
+    monkeypatch.setattr(
+        StudyRunner,
+        "_require_finalization_preflight",
+        lambda *args, **kwargs: snapshot,
+    )
+    monkeypatch.setattr(
+        StudyRunner,
+        "_require_phase_publication_state",
+        lambda *args, **kwargs: None,
+    )
+    deep_calls: list[str] = []
+    monkeypatch.setattr(
+        runner_module,
+        "verify_implementation_validation",
+        lambda *args, **kwargs: deep_calls.append("validation")
+        or SimpleNamespace(execution_commit="f" * 40),
+    )
+
+    def reject_retention(*args: object, **kwargs: object) -> object:
+        del args, kwargs
+        assert artifact_root.joinpath("retained-inputs/candidate-a.json").read_bytes().endswith(
+            b'"FORGED"}'
+        )
+        deep_calls.append("retention")
+        raise runner_module.StudyRetentionError("retained input digest changed")
+
+    monkeypatch.setattr(runner_module, "verify_retention_audit", reject_retention)
+
+    with pytest.raises(StudyStateError, match=r"finalization.*evidence"):
+        runner.finalize()
+
+    assert deep_calls == ["validation", "retention"]
+    assert (decision_path.read_bytes() if decision_path.exists() else None) == expected_decision
+    assert (report_path.read_bytes() if report_path.exists() else None) == expected_report
+
+
+def test_finalize_rejects_present_corrupt_report_without_overwriting_projection(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runner = _publish_semantic_packet(tmp_path)
+    artifact_root = runner.protocol.artifact_root
+    decision_path = artifact_root / "decision.json"
+    report_path = artifact_root / "report.md"
+    decision_before = decision_path.read_bytes()
+    report_path.write_bytes(b"corrupt terminal report\n")
+    report_before = report_path.read_bytes()
+    deep_calls = _patch_successful_finalization_evidence(monkeypatch)
+
+    def forbid_publish_bytes(*args: object, **kwargs: object) -> object:
+        del args, kwargs
+        raise AssertionError("corrupt terminal report must not be overwritten")
+
+    monkeypatch.setattr(StudyArtifactStore, "publish_bytes", forbid_publish_bytes)
+
+    with pytest.raises(StudyStateError, match="existing terminal report is invalid"):
+        runner.finalize()
+
+    assert deep_calls == ["validation", "retention", "lineage"]
+    assert decision_path.read_bytes() == decision_before
+    assert report_path.read_bytes() == report_before
+
+
+def test_finalize_repairs_absent_report_for_existing_verified_decision(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runner = _publish_semantic_packet(tmp_path)
+    artifact_root = runner.protocol.artifact_root
+    decision_path = artifact_root / "decision.json"
+    report_path = artifact_root / "report.md"
+    assert not report_path.exists()
+    decision_before = decision_path.read_bytes()
+    deep_calls = _patch_successful_finalization_evidence(monkeypatch)
+    publish_calls: list[tuple[str, bytes, str]] = []
+    original_publish_bytes = StudyArtifactStore.publish_bytes
+
+    def capture_publish_bytes(
+        store: StudyArtifactStore,
+        relative_path: str,
+        payload: bytes,
+        *,
+        media_type: str,
+    ) -> StudyArtifactRecord:
+        publish_calls.append((relative_path, payload, media_type))
+        return original_publish_bytes(
+            store,
+            relative_path,
+            payload,
+            media_type=media_type,
+        )
+
+    monkeypatch.setattr(StudyArtifactStore, "publish_bytes", capture_publish_bytes)
+
+    published = runner.finalize()
+    expected_report = runner_module._decision_report(
+        cast(dict[str, object], json.loads(decision_before))
+    )
+    repaired = runner_module.inspect_state(runner.protocol, repo_root=tmp_path)
+
+    assert published.path == "decision.json"
+    assert publish_calls == [
+        ("report.md", expected_report, "text/markdown; charset=utf-8")
+    ]
+    assert decision_path.read_bytes() == decision_before
+    assert report_path.read_bytes() == expected_report
+    assert repaired.status.terminal_decision == "TRANSFORM_ESTIMATION_LIMITED"
+    assert "decision.json" in repaired.verified_paths
+    assert "report.md" in repaired.verified_paths
+    assert "decision.json" not in repaired.invalid_paths
+    assert "report.md" not in repaired.invalid_paths
+    assert deep_calls == ["validation", "retention", "lineage"]
+
+
 def test_finalize_publishes_decision_before_deterministic_report(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     runner = _publish_semantic_packet(tmp_path, include_decision=False)
+    deep_calls = _patch_successful_finalization_evidence(monkeypatch)
     snapshot = RepositorySnapshot(
         "f" * 40,
         (),
@@ -2708,6 +3295,14 @@ def test_finalize_publishes_decision_before_deterministic_report(
 
     assert repeated.record_sha256 == published.record_sha256
     assert runner.protocol.artifact_root.joinpath("report.md").read_bytes() == first_report
+    assert deep_calls == [
+        "validation",
+        "retention",
+        "lineage",
+        "validation",
+        "retention",
+        "lineage",
+    ]
 
 
 def test_finalize_seals_semantically_invalid_packet_with_honest_report(
@@ -2721,6 +3316,7 @@ def test_finalize_seals_semantically_invalid_packet_with_honest_report(
     )
     before = runner.verify()
     assert before.status.terminal_decision == "STUDY_INVALID"
+    deep_calls = _patch_successful_finalization_evidence(monkeypatch)
     snapshot = RepositorySnapshot(
         "f" * 40,
         (),
@@ -2807,6 +3403,17 @@ def test_finalize_seals_semantically_invalid_packet_with_honest_report(
 
     assert repeated.record_sha256 == published.record_sha256
     assert len(publications) == publication_count
+    assert deep_calls == [
+        "validation",
+        "retention",
+        "lineage",
+        "validation",
+        "retention",
+        "lineage",
+        "validation",
+        "retention",
+        "lineage",
+    ]
 
 
 def test_finalize_seals_orphaned_phase1_claim_with_verified_anchor(
@@ -2814,6 +3421,7 @@ def test_finalize_seals_orphaned_phase1_claim_with_verified_anchor(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     runner = _publish_semantic_packet(tmp_path, include_decision=False)
+    _patch_successful_finalization_evidence(monkeypatch)
     for relative in (
         "known-transform-diagnostic-108.json",
         "scope-audit.json",
@@ -2868,7 +3476,7 @@ def test_finalize_seals_orphaned_phase1_claim_with_verified_anchor(
 
 @pytest.mark.parametrize(
     "case",
-    ("scope_oracle_orphan", "phase2_orphan", "partial_retention"),
+    ("scope_oracle_orphan", "phase2_orphan"),
 )
 def test_finalize_seals_other_safely_inspectable_relationship_invalid_packets(
     tmp_path: Path,
@@ -2876,6 +3484,7 @@ def test_finalize_seals_other_safely_inspectable_relationship_invalid_packets(
     case: str,
 ) -> None:
     runner = _publish_semantic_packet(tmp_path, include_decision=False)
+    _patch_successful_finalization_evidence(monkeypatch)
     if case == "scope_oracle_orphan":
         for relative in (
             "feature-ownership-oracle.json",
@@ -2885,9 +3494,6 @@ def test_finalize_seals_other_safely_inspectable_relationship_invalid_packets(
             (runner.protocol.artifact_root / relative).unlink()
     elif case == "phase2_orphan":
         (runner.protocol.artifact_root / "known-transform-development-120.json").unlink()
-    else:
-        (runner.protocol.artifact_root / "retained-inputs/candidate-a.json").unlink()
-
     snapshot = RepositorySnapshot(
         "f" * 40,
         (),

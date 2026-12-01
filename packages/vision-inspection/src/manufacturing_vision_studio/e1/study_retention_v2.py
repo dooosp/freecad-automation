@@ -606,6 +606,7 @@ class _GitCommandResult:
 _Capability = Literal[
     "builtins-namespace",
     "dynamic-loader-module",
+    "evaluation-scope",
     "executable-code",
     "import-loader",
     "import-namespace",
@@ -614,6 +615,7 @@ _Capability = Literal[
     "namespace-reflection",
     "operator-module",
     "package-object",
+    "plan-cases-callable",
     "pkgutil-module",
     "sys-module",
     "type-checking-sentinel",
@@ -658,6 +660,8 @@ _ExactRole = Literal[
     "pep562-cache-globals",
     "pep562-dir-globals",
     "cli-dataclass-getattr",
+    "study-truth-development-plan",
+    "study-truth-legacy-plan",
 ]
 
 
@@ -1036,6 +1040,12 @@ class _ExactCallSite:
     role: _ExactRole
     location: _SourceLocation
     required_bindings: tuple[tuple[str, _ResolvedIdentity], ...]
+    identity_node: ast.AST | None = field(
+        default=None,
+        compare=False,
+        hash=False,
+        repr=False,
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -1251,6 +1261,50 @@ def _exact_package(target: str) -> _PackageFact:
 
 def _exact_identity(identity: _ResolvedIdentity) -> _IdentityFact:
     return _IdentityFact("exact", identity)
+
+
+def _evaluation_scope_identity() -> _ResolvedIdentity:
+    return _ResolvedIdentity(
+        "imported",
+        "manufacturing_vision_studio.e1.domain_v2",
+        "EvaluationScope",
+    )
+
+
+def _plan_cases_callable_identity() -> _ResolvedIdentity:
+    return _ResolvedIdentity(
+        "literal",
+        "manufacturing_vision_studio.e1.study_retention_v2",
+        "plan_cases.callable",
+    )
+
+
+def _has_exact_identity(value: _AbsValue, expected: _ResolvedIdentity) -> bool:
+    return (
+        value.facts.complete
+        and value.facts.identity.state == "exact"
+        and value.facts.identity.identity == expected
+    )
+
+
+def _sys_module_identity() -> _ResolvedIdentity:
+    return _ResolvedIdentity("imported", "sys", "<module>")
+
+
+def _has_exact_sys_module(value: _AbsValue) -> bool:
+    return _has_exact_identity(value, _sys_module_identity())
+
+
+def _protected_scope_fact(
+    source_module: str,
+    node: ast.AST,
+    member: str,
+) -> _PolicyFacts:
+    return _PolicyFacts(
+        protected=frozenset(
+            {f"{source_module}:{getattr(node, 'lineno', 0)}:EvaluationScope.{member}"}
+        )
+    )
 
 
 def _join_package(left: _PackageFact, right: _PackageFact) -> _PackageFact:
@@ -1474,6 +1528,72 @@ def _join_flow(*results: _FlowResult) -> _FlowResult:
     )
 
 
+def _policy_only_deferred_bodies(
+    bodies: tuple[_DeferredBody, ...], capture_state: _State
+) -> tuple[_DeferredBody, ...]:
+    rebased: list[_DeferredBody] = []
+    for body in bodies:
+        prefix_length = 0
+        for captured, reachable in zip(
+            body.definition_state.frames, capture_state.frames, strict=False
+        ):
+            captured_skeleton = (
+                captured.scope_id,
+                captured.kind,
+                tuple(name for name, _slot in captured.bindings),
+                captured.global_names,
+                captured.nonlocal_names,
+            )
+            reachable_skeleton = (
+                reachable.scope_id,
+                reachable.kind,
+                tuple(name for name, _slot in reachable.bindings),
+                reachable.global_names,
+                reachable.nonlocal_names,
+            )
+            if captured_skeleton != reachable_skeleton:
+                break
+            prefix_length += 1
+        definition_state = _State(
+            (
+                *capture_state.frames[:prefix_length],
+                *body.definition_state.frames[prefix_length:],
+            )
+        )
+        rebased.append(replace(body, definition_state=definition_state))
+    return tuple(rebased)
+
+
+def _policy_only_expression(
+    result: _ExprResult, capture_state: _State
+) -> _ExprResult:
+    return _ExprResult(
+        None,
+        None,
+        None,
+        _DeferredEffects(
+            bodies=_policy_only_deferred_bodies(
+                result.deferred.bodies, capture_state
+            )
+        ),
+        result.facts,
+    )
+
+
+def _policy_only_statement(
+    result: _FlowResult, capture_state: _State
+) -> _FlowResult:
+    return _FlowResult(
+        None,
+        deferred=_DeferredEffects(
+            bodies=_policy_only_deferred_bodies(
+                result.deferred.bodies, capture_state
+            )
+        ),
+        facts=result.facts,
+    )
+
+
 def _normal_value(value: _AbsValue, state: _State, truth: _Truth) -> _ExprResult:
     if truth is _Truth.BOTTOM:
         return _ExprResult(None, None, state)
@@ -1665,6 +1785,20 @@ def _value_with_capabilities(
             complete,
         )
     )
+
+
+def _with_plan_cases_capability(value: _AbsValue, receiver: _AbsValue) -> _AbsValue:
+    facts = replace(
+        value.facts,
+        may_capabilities=value.facts.may_capabilities | {"plan-cases-callable"},
+    )
+    if "plan-cases-callable" not in _flatten_facts(receiver).may_capabilities:
+        facts = replace(
+            facts,
+            identity=_exact_identity(_plan_cases_callable_identity()),
+            complete=True,
+        )
+    return replace(value, facts=facts)
 
 
 class _ScopeDeclarationCollector(ast.NodeVisitor):
@@ -1892,8 +2026,15 @@ class _SourceFlowAnalyzer:
         self.known_modules = known_modules
         self.initializer_policy = initializer_policy
         self._exact_sites_by_location = {
-            site.location: site for site in initializer_policy.exact_call_sites
+            site.location: site
+            for site in initializer_policy.exact_call_sites
+            if site.identity_node is None
         }
+        self._exact_identity_sites = tuple(
+            site
+            for site in initializer_policy.exact_call_sites
+            if site.identity_node is not None
+        )
         self._future_annotations = False
         self._stats = _StatsBuilder()
         self._active_transfers: list[_ActiveTransfer] = []
@@ -1974,6 +2115,9 @@ class _SourceFlowAnalyzer:
         return _ModuleFlowResult(final_states, facts, stats)
 
     def _exact_call_site(self, node: ast.AST) -> _ExactCallSite | None:
+        for site in self._exact_identity_sites:
+            if site.identity_node is node:
+                return site
         return self._exact_sites_by_location.get(
             _source_location(self.source_module, node)
         )
@@ -2872,20 +3016,14 @@ class _SourceFlowAnalyzer:
         facts = receiver.facts
         value = _derived_value(receiver_value, complete=receiver_value.facts.complete)
         if (
-            isinstance(node.value, ast.Name)
-            and node.value.id == "EvaluationScope"
+            (
+                _has_exact_identity(receiver_value, _evaluation_scope_identity())
+                or "evaluation-scope" in capabilities
+            )
             and node.attr in _PROTECTED_SCOPES
         ):
             facts = _join_policy(
-                facts,
-                _PolicyFacts(
-                    protected=frozenset(
-                        {
-                            f"{self.source_module}:{node.lineno}:"
-                            f"EvaluationScope.{node.attr}"
-                        }
-                    )
-                ),
+                facts, _protected_scope_fact(self.source_module, node, node.attr)
             )
         package_target = (
             receiver_value.facts.package.target
@@ -2971,6 +3109,8 @@ class _SourceFlowAnalyzer:
             value = _value_with_capabilities("import-loader")
         elif "operator-module" in capabilities and node.attr == "attrgetter":
             value = _value_with_capabilities("namespace-reflection")
+        if node.attr == "plan_cases":
+            value = _with_plan_cases_capability(value, receiver.value)
         return self._expr_from_parts(
             value,
             post,
@@ -2991,8 +3131,16 @@ class _SourceFlowAnalyzer:
         container_value = values[0]
         element = _element_value(container_value)
         contained = container_value.contained
+        selected_facts = _join_value_facts(element.facts, contained)
+        selected_facts = replace(
+            selected_facts,
+            may_capabilities=(
+                selected_facts.may_capabilities
+                | container_value.facts.may_capabilities
+            ),
+        )
         value = _AbsValue(
-            facts=_join_value_facts(element.facts, contained),
+            facts=selected_facts,
             iterable_element=element.iterable_element,
             contained=_join_value_facts(
                 element.contained, _as_contained(contained)
@@ -3074,6 +3222,8 @@ class _SourceFlowAnalyzer:
         if post is None:
             return _ExprResult(None, None, raises, deferred, facts)
         exact_site = self._exact_call_site(node.func)
+        if exact_site is None:
+            exact_site = self._exact_call_site(node)
         facts = _join_policy(facts, self._pending_exact_use(exact_site))
         raises = _join_states(raises, post)
         function_value = function.value
@@ -3087,6 +3237,12 @@ class _SourceFlowAnalyzer:
             and identity is not None
             and identity.kind == "builtin"
             else None
+        )
+        exact_plan_cases = (
+            function_value.facts.complete
+            and function_value.facts.identity.state == "exact"
+            and function_value.facts.identity.identity
+            == _plan_cases_callable_identity()
         )
         builtins_method = self._builtins_method_name(function_value)
         if (
@@ -3274,11 +3430,20 @@ class _SourceFlowAnalyzer:
                 ),
             )
         call_name = _call_name(node.func)
-        if call_name == "plan_cases" and not _is_allowed_development_provider_plan(
-            self.source_module,
-            ("DevelopmentCorpusProvider",),
-            node,
-        ) and not _is_allowed_legacy_v1_plan(self.source_module, node):
+        allowed_plan_roles = {
+            "study-truth-development-plan",
+            "study-truth-legacy-plan",
+        }
+        exact_approved_plan_call = (
+            exact_plan_cases
+            and exact_site is not None
+            and exact_site.role in allowed_plan_roles
+        )
+        if (
+            call_name == "plan_cases"
+            or exact_plan_cases
+            or "plan-cases-callable" in capabilities
+        ) and not exact_approved_plan_call:
             facts = _join_policy(
                 facts,
                 _PolicyFacts(
@@ -3333,6 +3498,11 @@ class _SourceFlowAnalyzer:
                 facts,
                 self._policy_error(category, node, "capability crossed unknown call"),
             )
+        protected_crossing = crossing.may_capabilities.intersection(
+            {"evaluation-scope", "plan-cases-callable"}
+        )
+        if value is _UNKNOWN_VALUE and protected_crossing:
+            value = _value_with_capabilities(*protected_crossing, complete=False)
         return self._expr_from_parts(
             value,
             post,
@@ -3361,6 +3531,13 @@ class _SourceFlowAnalyzer:
                 "cli-dataclass-getattr",
             }:
                 return _UNKNOWN_VALUE, _PolicyFacts()
+            if (
+                _has_exact_identity(receiver, _evaluation_scope_identity())
+                or "evaluation-scope" in receiver.facts.may_capabilities
+            ):
+                return _UNKNOWN_VALUE, _protected_scope_fact(
+                    self.source_module, node, "<dynamic>"
+                )
             if "package-object" in receiver.facts.may_capabilities:
                 return _UNKNOWN_VALUE, self._policy_error(
                     "package-object", node, "runtime package-object import"
@@ -3379,6 +3556,16 @@ class _SourceFlowAnalyzer:
         if attribute in {"__globals__", "__subclasses__", "__bases__", "__mro__"}:
             return _UNKNOWN_VALUE, self._policy_error(
                 "namespace-reflection", node, f"sensitive attribute access: {attribute}"
+            )
+        if (
+            (
+                _has_exact_identity(receiver, _evaluation_scope_identity())
+                or "evaluation-scope" in receiver.facts.may_capabilities
+            )
+            and attribute in _PROTECTED_SCOPES
+        ):
+            return _UNKNOWN_VALUE, _protected_scope_fact(
+                self.source_module, node, attribute
             )
         if self._has_builtins_origin(receiver):
             value, facts = self._builtins_attribute_value(
@@ -3407,7 +3594,10 @@ class _SourceFlowAnalyzer:
             )
         if "sys-module" in receiver.facts.may_capabilities and attribute == "stdout":
             return _SAFE_VALUE, _PolicyFacts()
-        return _derived_value(receiver, complete=receiver.facts.complete), _PolicyFacts()
+        value = _derived_value(receiver, complete=receiver.facts.complete)
+        if attribute == "plan_cases":
+            value = _with_plan_cases_capability(value, receiver)
+        return value, _PolicyFacts()
 
     def _dynamic_import_call_facts(
         self,
@@ -3637,6 +3827,7 @@ class _SourceFlowAnalyzer:
         self, node: ast.IfExp, state: _State, context: _TransferContext
     ) -> _ExprResult:
         condition = self._transfer_expression(node.test, state, context)
+        capture_state = condition.post_state or state
         branches: list[_ExprResult] = []
         for exit, expression in (
             (condition.truthy, node.body),
@@ -3644,10 +3835,13 @@ class _SourceFlowAnalyzer:
         ):
             if exit is None:
                 branches.append(
-                    self._transfer_expression(
-                        expression,
-                        state,
-                        _TransferContext("unreachable", False, False, False),
+                    _policy_only_expression(
+                        self._transfer_expression(
+                            expression,
+                            capture_state,
+                            _TransferContext("unreachable", False, False, False),
+                        ),
+                        capture_state,
                     )
                 )
             else:
@@ -3660,48 +3854,115 @@ class _SourceFlowAnalyzer:
             _join_policy(condition.facts, *(branch.facts for branch in branches)),
         )
 
+    @staticmethod
+    def _is_foldable_identity_literal(node: ast.expr) -> bool:
+        return isinstance(node, ast.Constant) and (
+            node.value is None
+            or node.value is True
+            or node.value is False
+            or node.value is Ellipsis
+        )
+
+    def _compare_pair_truth(
+        self,
+        left_node: ast.expr,
+        right_node: ast.expr,
+        op: ast.cmpop,
+        left: _AbsValue,
+        right: _AbsValue,
+    ) -> _Truth:
+        if isinstance(left_node, ast.Constant) and isinstance(right_node, ast.Constant):
+            try:
+                if isinstance(op, ast.Eq):
+                    return (
+                        _Truth.TRUE
+                        if left_node.value == right_node.value
+                        else _Truth.FALSE
+                    )
+                if isinstance(op, ast.NotEq):
+                    return (
+                        _Truth.TRUE
+                        if left_node.value != right_node.value
+                        else _Truth.FALSE
+                    )
+                if isinstance(op, (ast.Is, ast.IsNot)) and self._is_foldable_identity_literal(
+                    left_node
+                ) and self._is_foldable_identity_literal(right_node):
+                    same = left_node.value is right_node.value
+                    if isinstance(op, ast.Is):
+                        return _Truth.TRUE if same else _Truth.FALSE
+                    return _Truth.FALSE if same else _Truth.TRUE
+            except (TypeError, ValueError):
+                return _Truth.UNKNOWN
+        if isinstance(op, (ast.Is, ast.IsNot)):
+            exact_sys_mismatch = (
+                _has_exact_sys_module(left)
+                and right.facts.complete
+                and "sys-module" not in right.facts.may_capabilities
+            ) or (
+                _has_exact_sys_module(right)
+                and left.facts.complete
+                and "sys-module" not in left.facts.may_capabilities
+            )
+            if exact_sys_mismatch:
+                return _Truth.FALSE if isinstance(op, ast.Is) else _Truth.TRUE
+        return _Truth.UNKNOWN
+
     def _transfer_compare(
         self, node: ast.Compare, state: _State, context: _TransferContext
     ) -> _ExprResult:
-        values, post, raises, deferred, facts = self._transfer_expression_sequence(
-            (node.left, *node.comparators), state, context
-        )
-        if post is None:
-            return _ExprResult(None, None, raises, deferred, facts)
-        truth = _Truth.UNKNOWN
-        if len(values) == 2 and len(node.ops) == 1:
-            left, right = values
-            if isinstance(node.left, ast.Constant) and isinstance(
-                node.comparators[0], ast.Constant
-            ):
-                try:
-                    if isinstance(node.ops[0], (ast.Is, ast.Eq)):
-                        truth = (
-                            _Truth.TRUE
-                            if node.left.value == node.comparators[0].value
-                            else _Truth.FALSE
-                        )
-                    elif isinstance(node.ops[0], (ast.IsNot, ast.NotEq)):
-                        truth = (
-                            _Truth.TRUE
-                            if node.left.value != node.comparators[0].value
-                            else _Truth.FALSE
-                        )
-                except (TypeError, ValueError):
-                    truth = _Truth.UNKNOWN
-            elif isinstance(node.ops[0], (ast.Is, ast.IsNot)):
-                left_sys = "sys-module" in left.facts.may_capabilities
-                right_sys = "sys-module" in right.facts.may_capabilities
-                if left_sys != right_sys and left.facts.complete and right.facts.complete:
-                    truth = _Truth.FALSE if isinstance(node.ops[0], ast.Is) else _Truth.TRUE
-        return self._expr_from_parts(
-            _SAFE_VALUE,
-            post,
-            truth,
-            raises=raises,
-            deferred=deferred,
-            facts=facts,
-        )
+        left_result = self._transfer_expression(node.left, state, context)
+        active = left_result.post_state
+        active_value = left_result.value
+        truthy: _NormalExit | None = None
+        falsy: _NormalExit | None = None
+        raises = left_result.raises
+        deferred = left_result.deferred
+        facts = left_result.facts
+        unreachable_seed = active if active is not None else left_result.raises or state
+        previous_node = node.left
+
+        for index, (op, comparator) in enumerate(
+            zip(node.ops, node.comparators, strict=True)
+        ):
+            if active is None:
+                inspected = self._transfer_expression(
+                    comparator,
+                    unreachable_seed,
+                    _TransferContext("unreachable", False, False, False),
+                )
+                deferred = _join_deferred(deferred, inspected.deferred)
+                facts = _join_policy(facts, inspected.facts)
+                previous_node = comparator
+                continue
+
+            right_result = self._transfer_expression(comparator, active, context)
+            raises = _join_states(raises, right_result.raises)
+            deferred = _join_deferred(deferred, right_result.deferred)
+            facts = _join_policy(facts, right_result.facts)
+            post = right_result.post_state
+            if post is None:
+                active = None
+                unreachable_seed = right_result.raises or active or unreachable_seed
+                previous_node = comparator
+                continue
+
+            pair = _normal_value(
+                _SAFE_VALUE,
+                post,
+                self._compare_pair_truth(
+                    previous_node, comparator, op, active_value, right_result.value
+                ),
+            )
+            falsy = self._join_normal_exits(falsy, pair.falsy)
+            if index == len(node.ops) - 1:
+                truthy = self._join_normal_exits(truthy, pair.truthy)
+            active = None if pair.truthy is None else pair.truthy.state
+            active_value = right_result.value
+            unreachable_seed = post
+            previous_node = comparator
+
+        return _ExprResult(truthy, falsy, raises, deferred, facts)
 
     def _transfer_lambda(
         self, node: ast.Lambda, state: _State, context: _TransferContext
@@ -4612,6 +4873,11 @@ class _SourceFlowAnalyzer:
         )
         if module == "sys":
             capabilities.append("sys-module")
+        elif (
+            module == "manufacturing_vision_studio.e1.domain_v2"
+            and imported_name == "EvaluationScope"
+        ):
+            capabilities.append("evaluation-scope")
         elif module == "typing":
             capabilities.append("typing-module")
         elif module == "builtins":
@@ -4837,11 +5103,15 @@ class _SourceFlowAnalyzer:
             (condition.falsy, node.orelse),
         ):
             if exit is None:
+                capture_state = condition.post_state or state
                 branches.append(
-                    self._transfer_statements(
-                        statements,
-                        condition.post_state or state,
-                        _TransferContext("unreachable", False, False, False),
+                    _policy_only_statement(
+                        self._transfer_statements(
+                            statements,
+                            capture_state,
+                            _TransferContext("unreachable", False, False, False),
+                        ),
+                        capture_state,
                     )
                 )
             else:
@@ -6804,6 +7074,10 @@ def _verified_repo_root(repo_root: Path) -> Path:
     root = Path(os.path.abspath(os.fspath(repo_root.expanduser())))
     resolved = _run_git(root, "rev-parse", "--show-toplevel")
     if Path(resolved).resolve() != root.resolve():
+        if root.resolve() == Path(resolved).resolve() / "packages/vision-inspection":
+            raise StudyRetentionError(
+                "sealed E1 study requires the original Git root; run make prepare-e1-study"
+            )
         raise StudyRetentionError("repository root identity does not match")
     return root
 
@@ -6914,6 +7188,8 @@ def _validate_initializer_policy(
     tree: ast.Module,
     projected_modules: frozenset[str],
 ) -> _InitializerPolicy:
+    if source_module == "manufacturing_vision_studio.e1.study_truth_v2":
+        return _validate_study_truth_plan_policy(source_module, tree)
     if source_module == "manufacturing_vision_studio.e1.study_cli_v2":
         return _validate_cli_json_policy(source_module, tree)
     if source_module not in _PROJECTED_PACKAGE_ROOTS:
@@ -7168,6 +7444,85 @@ def _validate_initializer_policy(
     )
 
 
+def _validate_study_truth_plan_policy(
+    source_module: str,
+    tree: ast.Module,
+) -> _InitializerPolicy:
+    def fail(detail: str) -> NoReturn:
+        raise StudyRetentionError(
+            f"{source_module}: initializer capability structure: {detail}"
+        )
+
+    development_classes = [
+        statement
+        for statement in tree.body
+        if isinstance(statement, ast.ClassDef)
+        and statement.name == "DevelopmentCorpusProvider"
+    ]
+    if len(development_classes) != 1:
+        fail("expected one top-level DevelopmentCorpusProvider class")
+
+    load_methods = [
+        statement
+        for statement in development_classes[0].body
+        if isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and statement.name == "load"
+    ]
+    if len(load_methods) != 1 or not isinstance(load_methods[0], ast.FunctionDef):
+        fail("expected one top-level DevelopmentCorpusProvider.load method")
+    load_method = load_methods[0]
+    development_plan = _approved_plan_cases_call(
+        load_method.body,
+        target_name="plans",
+        matcher=_is_development_provider_plan_call,
+    )
+    if development_plan is None:
+        fail(
+            "expected one approved plans = "
+            "self._generator.plan_cases(EvaluationScope.DEVELOPMENT) assignment"
+        )
+
+    legacy_functions = [
+        statement
+        for statement in tree.body
+        if isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and statement.name == "render_diagnostic"
+    ]
+    if len(legacy_functions) != 1 or not isinstance(
+        legacy_functions[0], ast.FunctionDef
+    ):
+        fail("expected one top-level render_diagnostic function")
+    legacy_function = legacy_functions[0]
+    legacy_plan = _approved_plan_cases_call(
+        legacy_function.body,
+        target_name="templates",
+        matcher=_is_legacy_v1_plan_call,
+    )
+    if legacy_plan is None:
+        fail(
+            "expected one approved templates = "
+            "v1_generator.plan_cases(DatasetProfile.FULL) assignment"
+        )
+
+    return _InitializerPolicy(
+        (
+            _ExactCallSite(
+                "study-truth-development-plan",
+                _source_location(source_module, development_plan),
+                (),
+                identity_node=development_plan,
+            ),
+            _ExactCallSite(
+                "study-truth-legacy-plan",
+                _source_location(source_module, legacy_plan),
+                (),
+                identity_node=legacy_plan,
+            ),
+        ),
+        (),
+    )
+
+
 def _validate_cli_json_policy(
     source_module: str,
     tree: ast.Module,
@@ -7337,6 +7692,64 @@ def _is_two_name_call(
         and _is_name(node.args[0], first, ast.Load)
         and _is_name(node.args[1], second, ast.Load)
         and not node.keywords
+    )
+
+
+def _approved_plan_cases_call(
+    statements: Sequence[ast.stmt],
+    *,
+    target_name: str,
+    matcher: Callable[[ast.Call], bool],
+) -> ast.Call | None:
+    matches: list[ast.Call] = []
+    for statement in statements:
+        if (
+            not isinstance(statement, ast.Assign)
+            or len(statement.targets) != 1
+            or not _is_name(statement.targets[0], target_name, ast.Store)
+            or not isinstance(statement.value, ast.Call)
+            or not matcher(statement.value)
+        ):
+            continue
+        matches.append(statement.value)
+    if len(matches) != 1:
+        return None
+    return matches[0]
+
+
+def _is_development_provider_plan_call(node: ast.Call) -> bool:
+    if (
+        not isinstance(node.func, ast.Attribute)
+        or node.func.attr != "plan_cases"
+        or not isinstance(node.func.value, ast.Attribute)
+        or node.func.value.attr != "_generator"
+        or not _is_name(node.func.value.value, "self", ast.Load)
+        or len(node.args) != 1
+        or node.keywords
+    ):
+        return False
+    argument = node.args[0]
+    return (
+        isinstance(argument, ast.Attribute)
+        and _is_name(argument.value, "EvaluationScope", ast.Load)
+        and argument.attr == "DEVELOPMENT"
+    )
+
+
+def _is_legacy_v1_plan_call(node: ast.Call) -> bool:
+    if (
+        not isinstance(node.func, ast.Attribute)
+        or node.func.attr != "plan_cases"
+        or not _is_name(node.func.value, "v1_generator", ast.Load)
+        or len(node.args) != 1
+        or node.keywords
+    ):
+        return False
+    argument = node.args[0]
+    return (
+        isinstance(argument, ast.Attribute)
+        and _is_name(argument.value, "DatasetProfile", ast.Load)
+        and argument.attr == "FULL"
     )
 
 
@@ -7595,52 +8008,6 @@ def _call_name(node: ast.expr) -> str | None:
 def _is_package_target(value: str) -> bool:
     return value == "manufacturing_vision_studio" or value.startswith(
         "manufacturing_vision_studio."
-    )
-
-
-def _is_allowed_development_provider_plan(
-    source_module: str,
-    class_stack: Sequence[str],
-    node: ast.Call,
-) -> bool:
-    if (
-        source_module != "manufacturing_vision_studio.e1.study_truth_v2"
-        or tuple(class_stack) != ("DevelopmentCorpusProvider",)
-        or not isinstance(node.func, ast.Attribute)
-        or not isinstance(node.func.value, ast.Attribute)
-        or not isinstance(node.func.value.value, ast.Name)
-        or node.func.value.value.id != "self"
-        or node.func.value.attr != "_generator"
-        or len(node.args) != 1
-        or node.keywords
-    ):
-        return False
-    argument = node.args[0]
-    return (
-        isinstance(argument, ast.Attribute)
-        and isinstance(argument.value, ast.Name)
-        and argument.value.id == "EvaluationScope"
-        and argument.attr == "DEVELOPMENT"
-    )
-
-
-def _is_allowed_legacy_v1_plan(source_module: str, node: ast.Call) -> bool:
-    if source_module != "manufacturing_vision_studio.e1.study_truth_v2":
-        return False
-    if (
-        not isinstance(node.func, ast.Attribute)
-        or not isinstance(node.func.value, ast.Name)
-        or node.func.value.id != "v1_generator"
-        or len(node.args) != 1
-        or node.keywords
-    ):
-        return False
-    argument = node.args[0]
-    return (
-        isinstance(argument, ast.Attribute)
-        and isinstance(argument.value, ast.Name)
-        and argument.value.id == "DatasetProfile"
-        and argument.attr == "FULL"
     )
 
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import subprocess
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
@@ -262,7 +263,10 @@ def load_retired_v1_release_membership(
 def verify_e1_v1_history(
     path: Path | str = DEFAULT_V1_HISTORY_INTEGRITY_PATH,
 ) -> dict[str, object]:
-    document = _load_json_object(Path(path).expanduser().resolve())
+    document = _load_json_object(
+        Path(path).expanduser().resolve(),
+        expected_sha256="9373b7f362715d46b7d44dda94c119be32d50a12c61b8f3c45972d8eddff7709",
+    )
     artifacts = document.get("artifacts")
     if not isinstance(artifacts, list):
         raise E1V2ProtocolError("v1 history integrity artifacts are invalid")
@@ -422,7 +426,7 @@ def _validate_retired_members(members: Sequence[dict[str, object]]) -> None:
         identities.add(identity)
 
 
-def _load_json_object(path: Path) -> dict[str, Any]:
+def _load_json_object(path: Path, *, expected_sha256: str | None = None) -> dict[str, Any]:
     def reject_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
         loaded: dict[str, Any] = {}
         for key, value in pairs:
@@ -432,8 +436,11 @@ def _load_json_object(path: Path) -> dict[str, Any]:
         return loaded
 
     try:
+        payload = path.read_bytes()
+        if expected_sha256 is not None and hashlib.sha256(payload).hexdigest() != expected_sha256:
+            raise ValueError("v1 historical inventory digest changed")
         loaded = json.loads(
-            path.read_bytes(),
+            payload,
             object_pairs_hook=reject_duplicates,
             parse_constant=lambda value: (_ for _ in ()).throw(ValueError(value)),
         )
@@ -460,11 +467,30 @@ def _local_schema_path(config_path: Path, document: Mapping[str, Any]) -> Path:
 
 
 def _git_identity(revision: str) -> str:
+    tag_file = PROJECT_ROOT / "docs/evaluation/history/vision-v0.1.0.tag"
+    if revision in {"v0.1.0^{tag}", "v0.1.0^{commit}"} and tag_file.is_file():
+        # FreeCAD has its own tag namespace. This is the original annotated Git
+        # object, including its tag header and message; authenticate it before peeling.
+        content = tag_file.read_bytes()
+        tag = hashlib.sha1(b"tag " + str(len(content)).encode() + b"\0" + content).hexdigest()
+        if tag != "67bd8af8d6bfdbcb5ff2654fd37b797dc7c75f3d":
+            raise E1V2ProtocolError("v1 history annotated tag object is invalid")
+        if revision.endswith("^{tag}"):
+            return tag
+        target = content.splitlines()[0].removeprefix(b"object ").decode("ascii")
+        revision = f"{target}^{{commit}}"
     completed = subprocess.run(
-        ["git", "-C", str(PROJECT_ROOT), "rev-parse", revision],
+        ["git", "--no-replace-objects", "-C", str(PROJECT_ROOT), "rev-parse", "--verify", revision],
         check=False,
         capture_output=True,
         text=True,
+        env={
+            "PATH": os.defpath,
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_NO_LAZY_FETCH": "1",
+            "GIT_ALLOW_PROTOCOL": "",
+        },
     )
     if completed.returncode != 0:
         raise E1V2ProtocolError(f"v1 history git identity does not resolve: {revision}")

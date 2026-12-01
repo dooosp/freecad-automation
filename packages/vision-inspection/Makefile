@@ -2,12 +2,13 @@
 	evaluate-e1-mini evaluate-e1-full verify-e1-mini verify-e1-full verify-e1-results \
 	validate-e1-study-implementation e1-study-phase0 e1-study-phase1 \
 	e1-study-feature-oracle e1-study-phase2 e1-study-status finalize-e1-study \
-	verify-e1-study
+	verify-e1-study verify-e1-history prepare-e1-study
 
 E1_OUTPUT_ROOT ?= data/e1-evaluation
+E1_STUDY_DIR ?= tmp/e1-study-932fd7c
 
 setup:
-	uv sync --all-groups
+	uv sync --all-groups --locked
 	npm --prefix web ci
 	npm --prefix web exec playwright -- install --with-deps chromium
 
@@ -49,6 +50,12 @@ verify-e1-full:
 	uv run mvs-e1 --output-root $(E1_OUTPUT_ROOT) verify --profile full
 
 verify-e1-results: verify-e1-mini verify-e1-full
+
+verify-e1-history:
+	uv run --offline --locked python -m manufacturing_vision_studio.e1.historical_checkout
+
+prepare-e1-study:
+	uv run --offline --locked python -m manufacturing_vision_studio.e1.historical_checkout --prepare "$(E1_STUDY_DIR)"
 
 validate-e1-study-implementation:
 	uv run mvs-e1-study validate-implementation

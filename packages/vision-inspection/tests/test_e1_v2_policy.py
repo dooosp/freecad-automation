@@ -49,7 +49,7 @@ def test_runtime_input_has_no_diagnostic_truth_field() -> None:
     }
 
 
-def test_default_policy_selection_loading_does_not_enter_explicit_audit(
+def test_integrated_policy_rejects_changed_frozen_source_without_entering_audit(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import manufacturing_vision_studio.e1.diagnostics_v2 as diagnostics
@@ -67,7 +67,7 @@ def test_default_policy_selection_loading_does_not_enter_explicit_audit(
     monkeypatch.setattr(diagnostics, "_validate_comparison_input_evidence", unexpected_audit)
     monkeypatch.setattr(diagnostics.E1V2Generator, "plan_cases", unexpected_audit)
 
-    with pytest.raises(ValueError, match="candidate selection is HOLD"):
+    with pytest.raises(ValueError, match="candidate selection implementation projection changed"):
         E1V2InferencePolicy()
 
 
