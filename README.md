@@ -4,10 +4,13 @@ FreeCAD Automation turns FreeCAD configs and existing CAD files into traceable m
 
 ## Choose a workflow
 
+The [image inspection workbench](packages/vision-inspection/README.md) also runs independently of the CAD runtime.
+
 | Goal | Start with | Primary commands | Result |
 | --- | --- | --- | --- |
 | Create or import and review a design | config, STEP, FCStd, or an existing review artifact | `check-runtime`, `create`, `draw`, `inspect`, `review-context`, `readiness-pack`, `pack`, `serve` | model/drawing or import diagnostics, review pack, readiness report, and package artifacts |
 | Compare revisions and plan inspection | baseline and candidate review packs | `compare-rev`, `inspection-plan` | revision impact, reinspection requirements, inspection plan, checksheet, request, and blank result template |
+| Review inspection images for a declared part and revision | reference and inspection images | `make -C packages/vision-inspection setup`, then `make -C packages/vision-inspection demo` | anomaly mask, human disposition, and a verifiable inspection ZIP |
 | Receive and normalize completed inspection results | a human-released plan plus an externally completed native CSV | `inspection-plan-release-record`, `inspection-result-normalize` | checksum-bound execution release and an untrusted result normalization no higher than `ready_for_quarantine_review` |
 
 Run `fcad --help` for this guided surface, `fcad help <command>` for one complete contract, and `fcad help --all` for beta, experimental, maintainer, compatibility, deprecated-route, and internal commands. The authoritative workflow guide is [docs/product-workflows.md](./docs/product-workflows.md), and every public command lifecycle is defined in [docs/command-lifecycle.md](./docs/command-lifecycle.md) from the shared command manifest.

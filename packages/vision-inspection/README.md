@@ -37,7 +37,16 @@ Part and revision identity are declared engineering inputs. The software never
 guesses them from image appearance, and a model result never releases a
 physical part.
 
+## Source history
+
+The initial subtree import preserves the full history of upstream commit
+`9a1280b553673a08262295ab5e3480c4080c59ce`. The original `v0.1.0` release
+corresponds to commit `cf7b9ac37d0533f656068199d3275410cf8cc2f8`.
+Its published ZIP is the compatibility fixture in `docs/releases/v0.1.0/`.
+
 ## Local setup
+
+Run the following commands inside `packages/vision-inspection/`. The package keeps its own dependency locks and stores demo data in its local `data/` directory.
 
 Prerequisites:
 

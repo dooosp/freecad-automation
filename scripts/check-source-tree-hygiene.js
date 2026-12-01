@@ -49,9 +49,16 @@ const FORBIDDEN_TRACKED_LOCAL_PREFIXES = Object.freeze([
   'local/inspection-evidence-quarantine/',
 ]);
 
-// This is curated, reviewed source control material despite its generated-looking suffix.
+// Reviewed source fixtures and published release evidence with generated-looking suffixes.
 const CURATED_SOURCE_CONTROL_FILES = new Set([
   'configs/examples/manufacturing/hinge_block_robot_inspection_task_plan.json',
+  'packages/vision-inspection/docs/releases/v0.1.0/evidence-bundle.zip',
+  'packages/vision-inspection/docs/screenshots/e2e-verified-evidence.png',
+  'packages/vision-inspection/docs/screenshots/evidence-verified-ko.png',
+  'packages/vision-inspection/docs/screenshots/workbench-en.png',
+  'packages/vision-inspection/fixtures/adversarial/corrupt-mask.png',
+  'packages/vision-inspection/fixtures/adversarial/fake-signature.png',
+  'packages/vision-inspection/fixtures/adversarial/truncated.png',
 ]);
 
 function toRepoPath(path) {

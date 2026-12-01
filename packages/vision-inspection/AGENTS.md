@@ -2,10 +2,11 @@
 
 ## Repository identity
 
-This repository is `manufacturing-vision-studio`, a standalone local-first
-industrial visual-inspection demo. The sibling `freecad-automation` and
-`b2b-lead-agent` repositories are read-only references and must never be
-modified from this project.
+This directory contains the standalone Manufacturing Vision Studio workbench in
+the FreeCAD Automation repository. Run its commands from `packages/vision-inspection/`.
+The package owns its local SQLite registry, image blobs, and inspection bundles.
+Treat other project checkouts, including the original Vision repository, as
+read-only references.
 
 ## Product boundary
 

@@ -1,11 +1,17 @@
-name: CI
+name: Vision inspection
 
 on:
   push:
     branches:
-      - main
+      - master
       - "codex/**"
+    paths:
+      - "packages/vision-inspection/**"
+      - ".github/workflows/vision-inspection.yml"
   pull_request:
+    paths:
+      - "packages/vision-inspection/**"
+      - ".github/workflows/vision-inspection.yml"
   workflow_dispatch:
 
 permissions:
@@ -23,6 +29,7 @@ env:
 defaults:
   run:
     shell: bash
+    working-directory: packages/vision-inspection
 
 jobs:
   python:
@@ -63,7 +70,7 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
-          cache-dependency-path: web/package-lock.json
+          cache-dependency-path: packages/vision-inspection/web/package-lock.json
       - name: Install locked frontend dependencies
         run: npm --prefix web ci
       - name: Typecheck and build
@@ -87,7 +94,7 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
-          cache-dependency-path: web/package-lock.json
+          cache-dependency-path: packages/vision-inspection/web/package-lock.json
       - name: Install locked project dependencies
         run: |
           python -m pip install --disable-pip-version-check "uv==${UV_VERSION}"
@@ -211,7 +218,7 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
-          cache-dependency-path: web/package-lock.json
+          cache-dependency-path: packages/vision-inspection/web/package-lock.json
       - name: Install uv
         run: python -m pip install --disable-pip-version-check "uv==${UV_VERSION}"
       - name: Prove clean-checkout setup
