@@ -4,6 +4,7 @@ import { LOCAL_API_VERSION } from '../local-api-contract.js';
 import { toJobResponse } from '../local-api-job-response.js';
 import { assertResponse, createErrorResponse } from '../local-api-response-helpers.js';
 import { validateJobRequest } from '../../services/jobs/job-executor.js';
+import { readVisionInspectionContext } from '../vision-inspection-context.js';
 
 const RETRY_INPUT_PATH_FIELDS = Object.freeze([
   'config_path',
@@ -256,6 +257,24 @@ export function registerJobRoutes(app, {
       const response = createErrorResponse('job_not_found', [`No job found for id ${req.params.id}.`], 404);
       res.status(response.status).json(assertResponse('error', response.body));
     }
+  });
+
+  app.get('/jobs/:id/vision-context', async (req, res) => {
+    const job = await jobStore.getJob(req.params.id).catch(() => null);
+    if (!job) {
+      const response = createErrorResponse('job_not_found', ['The tracked job was not found.'], 404);
+      return res.status(response.status).json(assertResponse('error', response.body));
+    }
+    const context = job.id === req.params.id
+      ? await readVisionInspectionContext(jobStore, job).catch(() => null)
+      : null;
+    if (!context) {
+      const response = createErrorResponse('vision_context_unavailable', [
+        'Inspection history requires a completed job with a verified input configuration declaring a part and design revision.',
+      ], 409);
+      return res.status(response.status).json(assertResponse('error', response.body));
+    }
+    res.json(assertResponse('job_vision_context', { api_version: LOCAL_API_VERSION, ok: true, ...context }));
   });
 
   app.get('/jobs/:id', async (req, res) => {

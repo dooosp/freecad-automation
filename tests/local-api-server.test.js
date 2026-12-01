@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { get } from 'node:http';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -15,7 +15,7 @@ import {
 } from '../src/services/import/bootstrap-import-service.js';
 
 const ROOT = resolve(import.meta.dirname, '..');
-const tmpRoot = mkdtempSync(join(tmpdir(), 'fcad-local-api-root-'));
+const tmpRoot = realpathSync(mkdtempSync(join(tmpdir(), 'fcad-local-api-root-')));
 const jobsDir = join(tmpRoot, 'jobs');
 const PRIVATE_CONFIG_PATH = join(tmpRoot, 'private-source-config.toml');
 const PRIVATE_RESULT_PATH = join(tmpRoot, 'nested', 'private-report.json');
@@ -1445,6 +1445,55 @@ try {
       export: { formats: ['step'], directory: 'output' },
     },
   });
+  const getVisionContext = (id) => fetch(`${baseUrl}/jobs/${id}/vision-context`);
+  const visionJob = await jobStore.createJob({ type: 'create', config: { name: 'request-name' } });
+  const visionInput = await jobStore.writeJobFile(visionJob.id, 'inputs/declared.toml', [
+    'name = "BRACKET:01"',
+    '[product]',
+    'revision = "A"',
+    '[drawing.meta]',
+    'drawing_no = "DRAWING-99"',
+  ].join('\n'));
+  const visionManifest = await buildArtifactManifest({
+    projectRoot: ROOT,
+    interface: 'api', command: 'create', jobType: 'create', status: 'succeeded',
+    requestId: visionJob.id,
+    artifacts: [{ type: 'config.input', path: visionInput, scope: 'internal' }],
+  });
+  await jobStore.completeJob(visionJob.id, { success: true }, {}, {}, visionManifest);
+  const visionContext = await getVisionContext(visionJob.id);
+  assert.equal(visionContext.status, 200);
+  const visionBody = await visionContext.json();
+  assert.deepEqual(visionBody.part_identity, { part_id: 'BRACKET:01', cad_revision: 'A' });
+  assert.equal(visionBody.job_id, visionJob.id);
+  assert.equal(visionBody.config_sha256, visionManifest.artifacts[0].sha256);
+  assert.equal(visionBody.vision_api_path, '/api/v1/parts/BRACKET%3A01/revisions/A/cases');
+  assertNoLeakedPathStrings(visionBody, [visionInput, tmpRoot]);
+  const derivedJob = await jobStore.createJob({
+    type: 'generate-standard-docs', readiness_report_path: 'report.json',
+    options: { studio: { config_rehydration: 'readiness_report' } },
+  });
+  const derivedInput = await jobStore.writeJobFile(derivedJob.id, 'inputs/rehydrated-config.json',
+    JSON.stringify({ name: 'derived_part', product: { revision: 'A' } }));
+  const derivedManifest = await buildArtifactManifest({
+    projectRoot: ROOT, interface: 'api', command: derivedJob.type, jobType: derivedJob.type,
+    status: 'succeeded', requestId: derivedJob.id,
+    artifacts: [{ type: 'config.input', path: derivedInput, scope: 'internal' }],
+  });
+  await jobStore.completeJob(derivedJob.id, {}, {}, {}, derivedManifest);
+  const derivedResponse = await getVisionContext(derivedJob.id);
+  const wrongRecordPath = jobStore.getJobPaths(derivedJob.id).job;
+  const originalRecord = readFileSync(wrongRecordPath);
+  try {
+    writeFileSync(wrongRecordPath, readFileSync(jobStore.getJobPaths(visionJob.id).job));
+    assert.equal((await getVisionContext(derivedJob.id)).status, 409);
+  } finally {
+    writeFileSync(wrongRecordPath, originalRecord);
+  }
+  assert.equal(derivedResponse.status, 409);
+  writeFileSync(visionInput, readFileSync(visionInput, 'utf8').replace('revision = "A"', 'revision = "B"'));
+  assert.equal((await getVisionContext(visionJob.id)).status, 409);
+  assert.equal((await getVisionContext(configSourceJob.id)).status, 409);
   const configArtifactPath = await jobStore.writeJobFile(configSourceJob.id, 'inputs/effective-config.json', '{"name":"config_source_job"}\n');
   const configManifest = await buildArtifactManifest({
     projectRoot: ROOT,
@@ -1469,6 +1518,7 @@ try {
     },
   });
   await jobStore.completeJob(configSourceJob.id, { success: true }, { effective_config: configArtifactPath }, {}, configManifest);
+  assert.equal((await getVisionContext(configSourceJob.id)).status, 409);
 
   const configArtifactsResponse = await fetch(`${baseUrl}/jobs/${configSourceJob.id}/artifacts`);
   assert.equal(configArtifactsResponse.status, 200);

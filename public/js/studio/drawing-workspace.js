@@ -815,11 +815,16 @@ export function mountDrawingWorkspace({
         time: 'drawing',
       });
       syncAll();
+      const ownerDocument = canvasElement.ownerDocument;
+      const previousFocus = ownerDocument.activeElement;
       const focusSheet = () => {
-        if (!destroyed && canvasElement.isConnected && canvasElement.getClientRects().length) canvasElement.focus();
+        if (!destroyed && canvasElement.isConnected
+          && ownerDocument.activeElement === previousFocus && canvasElement.getClientRects().length) {
+          canvasElement.focus();
+        }
       };
       focusSheet();
-      requestAnimationFrame(focusSheet);
+      if (ownerDocument.activeElement !== canvasElement) requestAnimationFrame(focusSheet);
     } catch (error) {
       if (!requestIsCurrent(request)) return;
       drawing.activeRequest = null;

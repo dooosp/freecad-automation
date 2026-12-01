@@ -1,5 +1,5 @@
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
-import { copyFile, mkdir, stat } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, stat } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import {
   AfExecutionContractError,
@@ -9,7 +9,12 @@ import {
 } from '../../../lib/af-execution-contract.js';
 import { buildArtifactManifest } from '../../../lib/artifact-manifest.js';
 import { deepMerge } from '../../../lib/config-loader.js';
-import { loadConfigWithDiagnostics, serializeConfig, validateConfigDocument } from '../../../lib/config-schema.js';
+import {
+  loadConfigWithDiagnostics,
+  parseConfigWithDiagnostics,
+  serializeConfig,
+  validateConfigDocument,
+} from '../../../lib/config-schema.js';
 import { assertValidCArtifact } from '../../../lib/c-artifact-schema.js';
 import {
   readJsonFile,
@@ -941,8 +946,10 @@ export function createJobExecutor({
     config,
     summary,
     rawRelativePath = INLINE_CONFIG_RELATIVE_PATH,
+    rawConfig = config,
   }) {
-    const rawInputPath = await jobStore.writeJobFile(job.id, rawRelativePath, `${JSON.stringify(config, null, 2)}\n`);
+    const rawText = `${JSON.stringify(rawConfig, null, 2)}\n`;
+    const rawInputPath = await jobStore.writeJobFile(job.id, rawRelativePath, rawText);
     const content = serializeConfig(config, 'json');
     const effectiveConfigPath = await jobStore.writeJobFile(job.id, EFFECTIVE_CONFIG_RELATIVE_PATH, content);
 
@@ -954,6 +961,11 @@ export function createJobExecutor({
         size_bytes: Buffer.byteLength(content),
       },
       rawConfigPath: rawInputPath,
+      rawRecord: {
+        exists: true,
+        size_bytes: Buffer.byteLength(rawText),
+        sha256: createHash('sha256').update(rawText).digest('hex'),
+      },
       summary,
       diagnostics: {
         config_warnings: summary.warnings,
@@ -1034,11 +1046,25 @@ export function createJobExecutor({
 
     if (job.request.config_path) {
       const configPath = resolveMaybe(projectRoot, job.request.config_path);
-      await verifyStudioArtifactBinding(job, 'config_artifact_binding', configPath);
-      const loaded = await loadConfigWithDiagnostics(configPath);
+      const binding = resolveStudioArtifactBinding(job, 'config_artifact_binding', configPath);
+      let bytes;
+      if (binding) {
+        const snapshot = await jobStore.readVerifiedArtifactSnapshot(
+          binding.job_id, binding.artifact_id, { expectedBinding: binding }
+        );
+        bytes = snapshot.readDetachedBytes();
+      } else {
+        bytes = await readFile(configPath);
+      }
+      const loaded = parseConfigWithDiagnostics(bytes, configPath);
+      const extension = extname(configPath).toLowerCase() || '.toml';
+      const rawConfigPath = await jobStore.writeJobFile(job.id, `inputs/source-config${extension}`, bytes);
       return {
         config: loaded.config,
         configPath,
+        rawConfigPath,
+        rawRecord: { exists: true, size_bytes: bytes.length, sha256: loaded.input_record.sha256 },
+        sourceDocument: loaded,
         summary: loaded.summary,
         diagnostics: {
           config_warnings: loaded.summary.warnings,
@@ -1055,6 +1081,7 @@ export function createJobExecutor({
 
     return persistValidatedConfig(job, {
       config: validation.config,
+      rawConfig: job.request.config,
       summary: validation.summary,
       rawRelativePath: INLINE_CONFIG_RELATIVE_PATH,
     });
@@ -1098,8 +1125,11 @@ export function createJobExecutor({
     const resolvedConfigPath = resolveMaybe(projectRoot, resolvedConfig.configPath);
     const run = job.type === 'report' ? beginTrackedReportProducer(projectRoot) : null;
     const loadTrackedSnapshot = async (filepath) => {
-      const document = await loadConfigWithDiagnostics(filepath);
-      if (resolveMaybe(projectRoot, filepath) === resolvedConfigPath) {
+      const isTrackedConfig = resolveMaybe(projectRoot, filepath) === resolvedConfigPath;
+      const document = isTrackedConfig && resolvedConfig.sourceDocument
+        ? structuredClone(resolvedConfig.sourceDocument)
+        : await loadConfigWithDiagnostics(filepath);
+      if (isTrackedConfig) {
         document.config = withTrackedExportDirectory(document.config, outputDir, { ensureExport: true });
       }
       return document;
@@ -2089,6 +2119,7 @@ export function createJobExecutor({
       try {
         let result;
         let resolvedConfig = null;
+        let declaredConfig = null;
         if (job.type === 'create'
           || job.type === 'draw'
           || job.type === 'inspect'
@@ -2096,6 +2127,7 @@ export function createJobExecutor({
           || (job.type === 'generate-standard-docs' && job.request.options?.proof_lineage !== true)) {
           resolvedConfig = await resolveConfigInput(job);
           if (job.type === 'report' && job.request.options?.full_quality === true) {
+            declaredConfig = { path: resolvedConfig.rawConfigPath, record: resolvedConfig.rawRecord };
             const outputDir = await ensureJobArtifactDir(jobStore, job.id);
             const config = withTrackedExportDirectory(resolvedConfig.config, outputDir, { ensureExport: true });
             config.export.formats = [...new Set([...(config.export.formats || []), 'step', 'stl'])];
@@ -2159,9 +2191,17 @@ export function createJobExecutor({
           manifestArtifacts.push({
             type: 'config.input',
             path: resolvedConfig.rawConfigPath,
+            precomputed: resolvedConfig.rawRecord,
             label: 'Input config copy',
             scope: 'internal',
             stability: 'stable',
+          });
+        }
+        if (declaredConfig?.path) {
+          artifacts.declared_config = declaredConfig.path;
+          manifestArtifacts.push({
+            type: 'config.declared', path: declaredConfig.path, precomputed: declaredConfig.record,
+            label: 'Declared configuration before report preparation', scope: 'internal', stability: 'stable',
           });
         }
         if (resolvedConfig?.configPath) {

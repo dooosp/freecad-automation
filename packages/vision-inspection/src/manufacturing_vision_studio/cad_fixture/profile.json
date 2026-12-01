@@ -1,0 +1,108 @@
+{
+  "profile": "quality-pass-bracket-top/v1",
+  "part_id": "quality_pass_bracket",
+  "view": "top planar face, orthographic +Z, image +Y down",
+  "cad_to_pixel": [
+    [
+      2,
+      0,
+      16
+    ],
+    [
+      0,
+      -2,
+      216
+    ],
+    [
+      0,
+      0,
+      1
+    ]
+  ],
+  "width_px": 352,
+  "height_px": 232,
+  "units": "mm",
+  "cad_fixture": "docs/examples/quality-pass-bracket/cad/quality_pass_bracket.step",
+  "step_sha256": "9e8cd89f5cba559a6d6edd3135760b6485513f2247ea9a13ae398a5d48319dce",
+  "archived_recipe_sha256": "9a63c9f01f918a71b342bbbae1a7f7bc2a53a32baefd39bea352218b63b92e2f",
+  "recipe": {
+    "config_version": 1,
+    "name": "quality_pass_bracket",
+    "shapes": [
+      {
+        "id": "plate",
+        "type": "box",
+        "length": 160,
+        "width": 100,
+        "height": 8
+      },
+      {
+        "id": "hole_left",
+        "type": "cylinder",
+        "radius": 3,
+        "height": 12,
+        "position": [
+          30,
+          30,
+          -2
+        ]
+      },
+      {
+        "id": "hole_right",
+        "type": "cylinder",
+        "radius": 5,
+        "height": 12,
+        "position": [
+          125,
+          70,
+          -2
+        ]
+      }
+    ],
+    "operations": [
+      {
+        "op": "cut",
+        "base": "plate",
+        "tool": "hole_left",
+        "result": "body"
+      },
+      {
+        "op": "cut",
+        "base": "body",
+        "tool": "hole_right",
+        "result": "body"
+      },
+      {
+        "op": "chamfer",
+        "target": "body",
+        "size": 1.0,
+        "result": "final"
+      }
+    ]
+  },
+  "features": [
+    {
+      "feature_id": "hole_left",
+      "feature_type": "hole",
+      "display_name": "Hole Left",
+      "normalized_region": {
+        "x_min": 0.1846590909090909,
+        "y_min": 0.625,
+        "x_max": 0.25,
+        "y_max": 0.7241379310344828
+      }
+    },
+    {
+      "feature_id": "hole_right",
+      "feature_type": "hole",
+      "display_name": "Hole Right",
+      "normalized_region": {
+        "x_min": 0.7130681818181818,
+        "y_min": 0.2629310344827586,
+        "x_max": 0.8011363636363636,
+        "y_max": 0.39655172413793105
+      }
+    }
+  ],
+  "reference_sha256": "91173c1801008c66def20505a9b280d50cc34527f1f604a3646f9e72fb434bde"
+}

@@ -1,0 +1,59 @@
+# Revision A of the synthetic top-view inspection example.
+config_version = 1
+name = "quality_pass_bracket"
+
+[product]
+revision = "A"
+
+[manufacturing]
+process = "machining"
+material = "AL6061"
+
+[[shapes]]
+id = "plate"
+type = "box"
+length = 160
+width = 100
+height = 8
+
+[[shapes]]
+id = "hole_left"
+type = "cylinder"
+radius = 3
+height = 12
+position = [30, 30, -2]
+
+[[shapes]]
+id = "hole_right"
+type = "cylinder"
+radius = 5
+height = 12
+position = [125, 70, -2]
+
+[[operations]]
+op = "cut"
+base = "plate"
+tool = "hole_left"
+result = "body"
+
+[[operations]]
+op = "cut"
+base = "body"
+tool = "hole_right"
+result = "body"
+
+[[operations]]
+op = "chamfer"
+target = "body"
+size = 1.0
+result = "final"
+
+[drawing]
+views = ["top", "iso"]
+
+[drawing.meta]
+part_name = "Vision inspection bracket"
+
+[export]
+formats = ["step", "stl"]
+directory = "output"

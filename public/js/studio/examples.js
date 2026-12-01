@@ -9,6 +9,7 @@ export const VERIFIED_BRACKET_EXAMPLE_ID = 'quality_pass_bracket';
 const RECOMMENDED_STUDIO_EXAMPLES = Object.freeze([
   { id: VERIFIED_BRACKET_EXAMPLE_ID, labelKey: 'studio.examples.bracket.label', descriptionKey: 'studio.examples.bracket.description' },
   { id: 'hinge_block', labelKey: 'studio.examples.hinge.label', descriptionKey: 'studio.examples.hinge.description' },
+  { id: 'vision_inspection_bracket', labelKey: 'studio.examples.vision.label', descriptionKey: 'studio.examples.vision.description' },
 ]);
 
 export function getRecommendedStudioExamples(items = []) {

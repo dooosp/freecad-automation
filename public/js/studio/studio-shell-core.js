@@ -1154,7 +1154,7 @@ export function bootStudioShell({
     if (!link) return;
     const sidebarWasOpen = app.elements.sidebar.classList.contains('is-open');
     const sameRoute = link.classList.contains('nav-link')
-      && (link.dataset.route || 'start') === app.state.route;
+      && link.dataset.route === app.state.route;
     if (sidebarWasOpen && sameRoute) event.preventDefault();
     app.dom.setSidebar(false, {
       restoreFocus: sidebarWasOpen && sameRoute,

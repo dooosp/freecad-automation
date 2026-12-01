@@ -159,6 +159,15 @@ try {
     ]
   );
 
+  const studyPath = 'packages/vision-inspection/configs/evaluation/e1-feasibility-study.v1.json';
+  const publishedLabel = JSON.parse(readFileSync(join(ROOT, studyPath), 'utf8'))
+    .negative_result_snapshots[0].original_sibling_path;
+  assert.deepEqual(findSensitiveLeakage([{ path: studyPath, text: publishedLabel }]), []);
+  const newText = [publishedLabel, publishedLabel + '.private', ['ghp', 'a'.repeat(24)].join('_')].join('\n');
+  assert.deepEqual(findSensitiveLeakage([{ path: studyPath, text: newText }]).map((item) => item.kind),
+    ['absolute_private_path', 'token_or_secret']);
+  assert.equal(findSensitiveLeakage([{ path: 'docs/unrelated.md', text: publishedLabel }]).length, 1);
+
   console.log('maintainer-doctor.test.js: ok');
 } finally {
   rmSync(outDir, { recursive: true, force: true });

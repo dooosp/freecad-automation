@@ -1,0 +1,4 @@
+# Inspection evidence, its implementation, and the archived CAD recipe bind exact bytes.
+packages/vision-inspection/** text=auto eol=lf
+configs/examples/quality_pass_bracket.toml text eol=lf
+docs/examples/quality-pass-bracket/cad/quality_pass_bracket.step text eol=lf

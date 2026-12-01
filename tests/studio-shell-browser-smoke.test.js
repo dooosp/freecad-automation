@@ -2318,8 +2318,8 @@ try {
     expectedHash: '',
   });
   const initialShellShape = await cdp.evaluate(studioSnapshotExpression());
-  assert.equal(initialShellShape.navCount, 7);
-  assert.equal(initialShellShape.coreNavCount, 3);
+  assert.equal(initialShellShape.navCount, 8);
+  assert.equal(initialShellShape.coreNavCount, 4);
   assert.equal(initialShellShape.advancedNavCount, 4);
   assert.equal(initialShellShape.homeChoiceCount, 3);
   assert.equal(initialShellShape.homeChoicePrimaryCount, 3);
@@ -2331,11 +2331,15 @@ try {
     const artifactsLink = document.querySelector('.nav-link[data-route="artifacts"]');
     artifactsLink.focus();
     artifactsLink.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    const inspectionEntry = document.activeElement;
+    inspectionEntry.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
     return {
+      inspectionHref: inspectionEntry.getAttribute('href'),
       focusedRoute: document.activeElement?.dataset?.route || '',
       disclosureOpen: disclosure.open,
     };
   })()`);
+  assert.equal(collapsedNavigationFocus.inspectionHref, '/studio/vision/');
   assert.equal(collapsedNavigationFocus.focusedRoute, 'start');
   assert.equal(collapsedNavigationFocus.disclosureOpen, false);
 
@@ -2832,12 +2836,13 @@ try {
   assert.deepEqual(recommendedExamples.options, [
     ['quality_pass_bracket', 'Two-hole bracket · Start here'],
     ['hinge_block', 'Hinge support block'],
+    ['vision_inspection_bracket', 'Bracket for image inspection'],
   ]);
   assertIncludesAll(recommendedExamples.config, ['quality_pass_bracket.toml']);
   assertIncludesAll(recommendedExamples.outputs, ['3D model', 'CAD', 'drawing', 'PDF']);
   for (const [locale, labels] of [
-    ['ko', ['두 구멍 브래킷 · 처음 시작', '힌지 지지 블록']],
-    ['en', ['Two-hole bracket · Start here', 'Hinge support block']],
+    ['ko', ['두 구멍 브래킷 · 처음 시작', '힌지 지지 블록', '이미지 검사 브래킷']],
+    ['en', ['Two-hole bracket · Start here', 'Hinge support block', 'Bracket for image inspection']],
   ]) {
     await cdp.evaluate(`(() => {
       const select = document.getElementById('studio-locale-select');
@@ -3161,6 +3166,21 @@ try {
     return snapshot;
   });
 
+  // Exercise keyboard input between the preview's focus handoff and the next paint.
+  await cdp.evaluate(`(() => {
+    const canvas = document.querySelector('[data-hook="drawing-canvas"]');
+    canvas.addEventListener('focus', () => queueMicrotask(() => {
+      const dimension = canvas.querySelector('text[data-dim-id="WIDTH"]');
+      dimension?.focus();
+      dimension?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      requestAnimationFrame(() => {
+        const input = canvas.querySelector('.dim-edit-input');
+        canvas.dataset.firstFrameEditFocused = String(Boolean(input && document.activeElement === input));
+        input?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        canvas.focus();
+      });
+    }), { once: true });
+  })()`);
   await keyboardActivate(cdp, '[data-hook="drawing-generate"]');
   const drawingReady = await waitFor(async () => {
     const snapshot = await cdp.evaluate(`(() => ({
@@ -3170,6 +3190,7 @@ try {
       reportLabel: document.querySelector('[data-hook="drawing-report"]')?.textContent?.trim() || '',
       reportStatus: document.querySelector('[data-hook="drawing-report-status"]')?.textContent?.replace(/\\s+/g, ' ').trim() || '',
       focusedHook: document.activeElement?.dataset?.hook || '',
+      firstFrameEditFocused: document.querySelector('[data-hook="drawing-canvas"]').dataset.firstFrameEditFocused,
       canvasHasSvg: Boolean(document.querySelector('[data-hook="drawing-canvas"] svg')),
       canvasRole: document.querySelector('[data-hook="drawing-canvas"]')?.getAttribute('role') || '',
       canvasLabel: document.querySelector('[data-hook="drawing-canvas"]')?.getAttribute('aria-label') || '',
@@ -3186,6 +3207,7 @@ try {
     assert.equal(snapshot.reportLabel, 'Run all checks & create report');
     assert.equal(snapshot.reportStatus, 'Ready to run model, drawing, and DFM checks and create the report.');
     assert.equal(snapshot.focusedHook, 'drawing-canvas');
+    assert.equal(snapshot.firstFrameEditFocused, 'true', 'The preview must preserve focus in an immediately opened dimension editor');
     assert.equal(snapshot.sheetPrecedesActions, true);
     assert.equal(snapshot.canvasHasSvg, true);
     assert.equal(snapshot.canvasRole, 'region');

@@ -28,6 +28,7 @@ import {
 import { renderEvidenceGraphSummary } from './evidence-graph-panel.js';
 import { buildReviewSummary } from './review-summary.js';
 import { applyTranslations, t } from '../i18n/index.js';
+import { visionInspectionHref } from './studio-surfaces.js';
 
 function ensureReviewState(review = {}) {
   review.status = review.status || 'idle';
@@ -344,6 +345,18 @@ function renderReviewPrimaryAction(activeJob) {
       });
 }
 
+function renderReviewActions(state) {
+  return [
+    renderReviewPrimaryAction(state.data.activeJob),
+    el('a', {
+      className: 'action-button action-button-ghost',
+      text: t('studio.vision.review'),
+      attrs: { href: visionInspectionHref(state.selectedJobId || state.data.activeJob?.summary?.id) },
+      dataset: { hook: 'review-vision-inspection' },
+    }),
+  ];
+}
+
 function renderBeginnerReviewSummary(state) {
   const summary = buildReviewSummary({
     activeJob: state.data.activeJob,
@@ -414,7 +427,7 @@ function renderBeginnerReviewSummary(state) {
       el('div', {
         className: 'review-summary-actions',
         dataset: { hook: 'review-summary-actions' },
-        children: [renderReviewPrimaryAction(state.data.activeJob)],
+        children: renderReviewActions(state),
       }),
     ],
   });
@@ -588,7 +601,7 @@ export function mountReviewWorkspace({ root, state, addLog, openJob, submitTrack
       count: summary.supportingFiles.length,
     });
     supportingFilesListElement.replaceChildren(...renderSupportingFiles(summary));
-    summaryActionsElement.replaceChildren(renderReviewPrimaryAction(state.data.activeJob));
+    summaryActionsElement.replaceChildren(...renderReviewActions(state));
   }
 
   function syncJobSummary() {
