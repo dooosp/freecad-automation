@@ -68,13 +68,19 @@ def prepare_checkout(destination: Path, *, package: Path = PACKAGE) -> None:
         git(package, "merge-base", "--is-ancestor", SOURCE_COMMIT, "HEAD")
     except ValueError as exc:
         raise ValueError(f"E1 replay requires full local history with {SOURCE_COMMIT}") from exc
-    objects = git(package, "rev-parse", "--path-format=absolute", "--git-path", "objects").strip()
-    if b"\n" in objects or not Path(os.fsdecode(objects)).is_absolute():
-        raise ValueError("invalid local Git object directory")
     destination.mkdir(mode=0o700, parents=True, exist_ok=False)
     git(destination, "init", "--quiet", "--template=")
-    alternate = destination / ".git/objects/info/alternates"
-    alternate.write_bytes(objects + b"\n")
+    # Pack only the objects reachable from this source commit. A local clone or
+    # repack using alternates can also copy unrelated histories from a shared pack.
+    pack = git(
+        package,
+        "pack-objects",
+        "--stdout",
+        "--revs",
+        "--no-use-bitmap-index",
+        payload=(SOURCE_COMMIT + "\n").encode("ascii"),
+    )
+    git(destination, "index-pack", "--stdin", payload=pack)
     # The upstream annotated tag is not a commit ancestor. Authenticate its original
     # Git serialization before installing its name in this private repository only.
     tag = (
@@ -95,8 +101,6 @@ def prepare_checkout(destination: Path, *, package: Path = PACKAGE) -> None:
     git(destination, "update-ref", "refs/tags/v0.1.0", TAG_OBJECT)
     git(destination, "update-ref", "refs/heads/codex/e1-v2-scale-feature-remediation", STUDY_BASE)
     git(destination, "checkout", "--quiet", "--detach", SOURCE_COMMIT)
-    git(destination, "repack", "-a", "-d", "-q")
-    alternate.unlink()
     verify_imported_evidence(package, destination)
 
 

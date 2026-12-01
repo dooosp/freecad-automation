@@ -31,6 +31,11 @@ def test_original_history_is_independent_of_checkout_location(frozen_e1_checkout
     assert git(frozen_e1_checkout, "rev-parse", "v0.1.0^{tag}").decode().strip() == TAG_OBJECT
     assert not (frozen_e1_checkout / ".git/objects/info/alternates").exists()
     assert git(frozen_e1_checkout, "remote") == b""
+    reachable = git(frozen_e1_checkout, "rev-list", "--objects", "--no-object-names", SOURCE_COMMIT)
+    stored = git(
+        frozen_e1_checkout, "cat-file", "--batch-all-objects", "--batch-check=%(objectname)"
+    )
+    assert set(stored.splitlines()) == set(reachable.splitlines()) | {TAG_OBJECT.encode()}
 
 
 def test_replay_refuses_altered_imported_protocol(tmp_path: Path, frozen_e1_checkout: Path) -> None:
