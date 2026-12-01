@@ -55,6 +55,7 @@ from manufacturing_vision_studio.model import (
     DeterministicDifferenceModel,
     InspectionResult,
 )
+from manufacturing_vision_studio.stored_case import read_cad_binding, read_case_records
 
 SCHEMA_VERSION = "1.0.0"
 CLASSIFICATION_THRESHOLD = 0.0025
@@ -287,13 +288,25 @@ class CaseRegistry:
 
     def list_cases_for_revision(self, part_id: str, cad_revision: str) -> list[dict[str, Any]]:
         with closing(self._connect()) as connection:
+            connection.execute("BEGIN")
             rows = connection.execute(
-                """SELECT id AS case_id, part_id, cad_revision, case_revision, updated_at
-                   FROM cases WHERE part_id = ? AND cad_revision = ?
+                """SELECT * FROM cases WHERE part_id = ? AND cad_revision = ?
                    ORDER BY updated_at DESC, id""",
                 (part_id, cad_revision),
             ).fetchall()
-        return [dict(row) for row in rows]
+            summaries = []
+            for row in rows:
+                read_case_records(connection, row, self._read_blob)
+                summaries.append(
+                    {
+                        "case_id": row["id"],
+                        "part_id": row["part_id"],
+                        "cad_revision": row["cad_revision"],
+                        "case_revision": row["case_revision"],
+                        "updated_at": row["updated_at"],
+                    }
+                )
+        return summaries
 
     def get_case_detail(
         self, case_id: str, *, expected_design: tuple[str, str] | None = None
@@ -307,44 +320,16 @@ class CaseRegistry:
                 case_row["cad_revision"],
             ):
                 raise NotFoundError("Case was not found")
-            tracked = connection.execute(
-                "SELECT * FROM cad_requests WHERE case_id = ?", (case_id,)
-            ).fetchone()
-            image_rows = connection.execute(
-                "SELECT * FROM images WHERE case_id = ? ORDER BY ingested_at, id", (case_id,)
-            ).fetchall()
-            analysis_rows = connection.execute(
-                "SELECT * FROM analyses WHERE case_id = ? ORDER BY produced_at, id", (case_id,)
-            ).fetchall()
-            disposition_rows = connection.execute(
-                "SELECT * FROM dispositions WHERE case_id = ? ORDER BY recorded_at, id", (case_id,)
-            ).fetchall()
-        images = [self._image_document(row, case_row) for row in image_rows]
-        analyses = [_decode_canonical_json(row["document_json"]) for row in analysis_rows]
-        dispositions = [_decode_canonical_json(row["document_json"]) for row in disposition_rows]
-        binding = self.get_cad_reference(case_id)[0] if case_row["cad_bound"] else None
-        if tracked is not None and (
-            binding is None
-            or tracked["job_id"] != binding.job_id
-            or tracked["manifest_sha256"] != binding.manifest_sha256
-            or tracked["source_manifest_sha256"] not in {None, binding.source_manifest_sha256}
-            or tracked["config_sha256"] not in {None, binding.config_sha256}
-        ):
-            raise UnsafeInputError("CAD request and case source disagree", code="HASH_MISMATCH")
-        if binding is not None:
-            for document in analyses:
-                if document.get("cad_binding") != binding.analysis_binding():
-                    raise UnsafeInputError(
-                        "Stored CAD analysis binding mismatch", code="HASH_MISMATCH"
-                    )
+            records = read_case_records(connection, case_row, self._read_blob)
+        binding = records.binding
         detail = {
             "case": self._case_document(
-                case_row, image_rows, analysis_rows, disposition_rows, binding
+                case_row, records.images, records.analyses, records.dispositions, binding
             ),
             "locale": case_row["locale"],
-            "images": images,
-            "analyses": analyses,
-            "dispositions": dispositions,
+            "images": [self._image_document(row, case_row) for row in records.images],
+            "analyses": records.analysis_documents,
+            "dispositions": records.disposition_documents,
         }
 
         if binding is not None:
@@ -353,7 +338,7 @@ class CaseRegistry:
                 "config_sha256": binding.config_sha256,
                 **binding.analysis_binding(),
                 "reference_sha256": binding.reference_sha256,
-                "origin": "tracked_job" if tracked else "verified_bundle_copy",
+                "origin": "tracked_job" if records.tracked else "verified_bundle_copy",
                 "physical_evidence": False,
             }
         return detail
@@ -456,44 +441,10 @@ class CaseRegistry:
 
     def get_cad_reference(self, case_id: str) -> tuple[CadFeatureBinding | None, dict[str, bytes]]:
         with closing(self._connect()) as connection:
+            connection.execute("BEGIN")
             case = self._case_row(connection, case_id)
-            row = connection.execute(
-                "SELECT * FROM cad_bindings WHERE case_id = ?", (case_id,)
-            ).fetchone()
-            reference = connection.execute(
-                "SELECT * FROM images WHERE case_id = ? AND role = 'reference'", (case_id,)
-            ).fetchone()
-        is_cad = reference is not None and reference["source_kind"] == "freecad_export"
-        if row is None:
-            if case["cad_bound"]:
-                raise UnsafeInputError("CAD binding is missing", code="EVIDENCE_INCOMPLETE")
-            return None, {}
-        if not is_cad or not case["cad_bound"]:
-            raise UnsafeInputError("CAD binding reference is missing", code="EVIDENCE_INCOMPLETE")
-        index = _decode_canonical_json(row["payload_index"])
-        if set(index) != set(PAYLOAD_NAMES):
-            raise UnsafeInputError(
-                "CAD binding payload index is incomplete", code="EVIDENCE_INCOMPLETE"
-            )
-        payloads = {
-            name: self._read_blob(entry["path"], entry["sha256"]) for name, entry in index.items()
-        }
-        binding = validate_cad_binding(
-            payloads[MANIFEST],
-            {k: v for k, v in payloads.items() if k != MANIFEST},
-            expected_source={"manifest_sha256": row["manifest_sha256"]},
-        )
-        if (
-            binding.part_id != case["part_id"]
-            or binding.cad_revision != case["cad_revision"]
-            or binding.reference_sha256 != reference["original_sha256"]
-            or binding.reference_pixel_sha256 != reference["pixel_sha256"]
-            or binding.export_id != reference["freecad_export_id"]
-        ):
-            raise UnsafeInputError(
-                "CAD binding does not match case/reference", code="HASH_MISMATCH"
-            )
-        return binding, payloads
+            binding, payloads, _ = read_cad_binding(connection, case, self._read_blob)
+            return binding, payloads
 
     def _store_cad_reference(
         self,
@@ -951,16 +902,10 @@ class CaseRegistry:
             connection.execute("BEGIN")
             case_row = self._case_row(connection, case_id)
             self._assert_expected_revision(case_row, expected_case_revision)
-            images = connection.execute(
-                "SELECT * FROM images WHERE case_id = ? ORDER BY role DESC, ingested_at, id",
-                (case_id,),
-            ).fetchall()
-            analyses = connection.execute(
-                "SELECT * FROM analyses WHERE case_id = ? ORDER BY produced_at, id", (case_id,)
-            ).fetchall()
-            dispositions = connection.execute(
-                "SELECT * FROM dispositions WHERE case_id = ? ORDER BY recorded_at, id", (case_id,)
-            ).fetchall()
+            records = read_case_records(connection, case_row, self._read_blob)
+            # The export snapshot lists the reference before the ordered inspection images.
+            images = sorted(records.images, key=lambda row: row["role"] != "reference")
+            analyses, dispositions = records.analyses, records.dispositions
             imported_evaluation = connection.execute(
                 """
                 SELECT case_revision, document_json, document_sha256
@@ -976,7 +921,7 @@ class CaseRegistry:
                 images,
                 analyses,
                 dispositions,
-                self.get_cad_reference(case_id)[0] if case_row["cad_bound"] else None,
+                records.binding,
             ),
             "images": [dict(row) for row in images],
             "analyses": [dict(row) for row in analyses],

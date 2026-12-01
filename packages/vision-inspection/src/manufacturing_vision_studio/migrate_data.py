@@ -17,12 +17,12 @@ from typing import Any
 
 from PIL import Image
 
-from manufacturing_vision_studio.cad_binding import MANIFEST, PAYLOAD_NAMES
 from manufacturing_vision_studio.config import Settings
 from manufacturing_vision_studio.errors import MVSError
 from manufacturing_vision_studio.evidence import EvidenceService
 from manufacturing_vision_studio.images import ImageIngestor
 from manufacturing_vision_studio.registry import CaseRegistry
+from manufacturing_vision_studio.stored_case import read_case_records
 
 _DATABASE = "cases.sqlite3"
 _REQUIRED_TABLES = {"cases", "images", "analyses", "dispositions"}
@@ -122,49 +122,8 @@ def _backup(raw: Path, destination: Path) -> str:
         return digest
 
 
-def _verify_record_links(db: sqlite3.Connection) -> None:
-    # Both FKs may exist while pointing at the wrong case, or a stored JSON document
-    # may refer to an older image or decision. Check the evidence bindings themselves.
-    for role in ("reference", "inspection"):
-        for payload, case_id, image_case, image_role, *fields in db.execute(
-            "SELECT a.document_json, a.case_id, i.case_id, i.role, i.id, i.original_sha256, "
-            "i.canonical_sha256, i.pixel_sha256 FROM analyses a "
-            f"LEFT JOIN images i ON i.id=a.{role}_image_id"
-        ):
-            document = json.loads(payload)
-            binding = document["input_binding"]
-            keys = ("image_id", "image_sha256", "canonical_image_sha256", "pixel_sha256")
-            if (
-                case_id != image_case
-                or role != image_role
-                or document["case_id"] != case_id
-                or [binding[f"{role}_{key}"] for key in keys] != fields
-            ):
-                raise MigrationError("Stored analysis refers to a different case or image")
-    for payload, case_id, analysis_case, *fields in db.execute(
-        "SELECT d.document_json, d.case_id, a.case_id, a.id, a.document_sha256, "
-        "i.id, i.original_sha256 FROM dispositions d LEFT JOIN analyses a ON a.id=d.analysis_id "
-        "LEFT JOIN images i ON i.id=a.inspection_image_id"
-    ):
-        document = json.loads(payload)
-        binding = document["analysis_binding"]
-        keys = (
-            "analysis_id",
-            "analysis_result_sha256",
-            "inspection_image_id",
-            "inspection_image_sha256",
-        )
-        if (
-            case_id != analysis_case
-            or document["case_id"] != case_id
-            or [binding[key] for key in keys] != fields
-        ):
-            raise MigrationError("Stored disposition refers to a different analysis or image")
-
-
 def _verify_registry(staged: Path, files: _Files) -> dict[str, Any]:
     references = 0
-    documents = 0
     used: set[str] = set()
 
     def verify_ref(path: str, digest: str, size: int | None = None) -> Path:
@@ -219,47 +178,22 @@ def _verify_registry(staged: Path, files: _Files) -> dict[str, Any]:
 
         for row in db.execute(
             "SELECT mask_relpath, mask_sha256, mask_size, "
-            "registered_relpath, registered_sha256, registered_size, document_json FROM analyses"
+            "registered_relpath, registered_sha256, registered_size FROM analyses"
         ):
             verify_ref(*row[:3])
             verify_ref(*row[3:6])
-            mask = json.loads(row[6])["completed_output"]["mask"]
-            if (mask["sha256"], mask["byte_size"]) != row[1:3]:
-                raise MigrationError("Mask hash or size differs from its analysis document")
 
-        # Older registries predate the additional CAD and imported-evaluation tables.
-        if "cad_bindings" in tables:
-            for manifest_hash, index in db.execute(
-                "SELECT manifest_sha256, payload_index FROM cad_bindings"
-            ):
-                payloads = json.loads(index)
-                if not isinstance(payloads, dict) or set(payloads) != set(PAYLOAD_NAMES):
-                    raise MigrationError("Incomplete CAD evidence payload index")
-                for name, entry in payloads.items():
-                    if not isinstance(entry, dict) or not {"path", "sha256"} <= entry.keys():
-                        raise MigrationError("Malformed CAD evidence payload index")
-                    verify_ref(entry["path"], entry["sha256"])
-                    if name == MANIFEST and entry["sha256"] != manifest_hash:
-                        raise MigrationError("CAD manifest hash differs from its registry binding")
-            if (
-                "cad_requests" in tables
-                and db.execute(
-                    "SELECT 1 FROM cad_requests r LEFT JOIN cad_bindings b ON b.case_id=r.case_id "
-                    "WHERE b.manifest_sha256 IS NOT r.manifest_sha256"
-                ).fetchone()
-            ):
-                raise MigrationError("CAD request refers to a different manifest")
+        def read_cad_blob(name: str, digest: str) -> bytes:
+            return verify_ref(name, digest).read_bytes()
 
-        for table in ("analyses", "dispositions", "imported_evaluation_snapshots"):
-            if table in tables:
-                for document, digest in db.execute(
-                    f"SELECT document_json, document_sha256 FROM {table}"
-                ):
-                    encoded = document.encode("utf-8") if isinstance(document, str) else document
-                    if hashlib.sha256(encoded).hexdigest() != digest:
-                        raise MigrationError(f"Stored document hash mismatch in {table}")
-                    documents += 1
-        _verify_record_links(db)
+        # Historical standalone stores may predate the CAD or imported-evaluation tables.
+        db.row_factory = sqlite3.Row
+        for case in db.execute("SELECT * FROM cases"):
+            read_case_records(db, case, read_cad_blob, tables=tables)
+        documents = sum(
+            counts.get(name, 0)
+            for name in ("analyses", "dispositions", "imported_evaluation_snapshots")
+        )
 
     return {
         "counts": counts,
