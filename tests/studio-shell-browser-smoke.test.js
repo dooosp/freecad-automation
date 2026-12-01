@@ -3166,6 +3166,21 @@ try {
     return snapshot;
   });
 
+  // Exercise keyboard input between the preview's focus handoff and the next paint.
+  await cdp.evaluate(`(() => {
+    const canvas = document.querySelector('[data-hook="drawing-canvas"]');
+    canvas.addEventListener('focus', () => queueMicrotask(() => {
+      const dimension = canvas.querySelector('text[data-dim-id="WIDTH"]');
+      dimension?.focus();
+      dimension?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      requestAnimationFrame(() => {
+        const input = canvas.querySelector('.dim-edit-input');
+        canvas.dataset.firstFrameEditFocused = String(Boolean(input && document.activeElement === input));
+        input?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        canvas.focus();
+      });
+    }), { once: true });
+  })()`);
   await keyboardActivate(cdp, '[data-hook="drawing-generate"]');
   const drawingReady = await waitFor(async () => {
     const snapshot = await cdp.evaluate(`(() => ({
@@ -3175,6 +3190,7 @@ try {
       reportLabel: document.querySelector('[data-hook="drawing-report"]')?.textContent?.trim() || '',
       reportStatus: document.querySelector('[data-hook="drawing-report-status"]')?.textContent?.replace(/\\s+/g, ' ').trim() || '',
       focusedHook: document.activeElement?.dataset?.hook || '',
+      firstFrameEditFocused: document.querySelector('[data-hook="drawing-canvas"]').dataset.firstFrameEditFocused,
       canvasHasSvg: Boolean(document.querySelector('[data-hook="drawing-canvas"] svg')),
       canvasRole: document.querySelector('[data-hook="drawing-canvas"]')?.getAttribute('role') || '',
       canvasLabel: document.querySelector('[data-hook="drawing-canvas"]')?.getAttribute('aria-label') || '',
@@ -3191,6 +3207,7 @@ try {
     assert.equal(snapshot.reportLabel, 'Run all checks & create report');
     assert.equal(snapshot.reportStatus, 'Ready to run model, drawing, and DFM checks and create the report.');
     assert.equal(snapshot.focusedHook, 'drawing-canvas');
+    assert.equal(snapshot.firstFrameEditFocused, 'true', 'The preview must preserve focus in an immediately opened dimension editor');
     assert.equal(snapshot.sheetPrecedesActions, true);
     assert.equal(snapshot.canvasHasSvg, true);
     assert.equal(snapshot.canvasRole, 'region');
