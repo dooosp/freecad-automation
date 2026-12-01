@@ -205,6 +205,8 @@ export interface FeatureMapping {
 
 export interface AnalysisResult {
   analysis_id: string;
+  case_revision?: number;
+  reference_image_id?: string;
   inspection_image_id: string;
   pipeline_version: string;
   model_version: string;
@@ -219,6 +221,9 @@ export interface AnalysisResult {
 }
 
 export interface HumanDisposition {
+  disposition_id?: string;
+  analysis_id?: string;
+  case_revision?: number;
   decision: Decision;
   reviewer: string;
   note: string;
@@ -236,6 +241,8 @@ export interface InspectionCase {
   updated_at: string;
   reference_image?: ImageArtifact | null;
   inspection_images: ImageArtifact[];
+  analyses?: AnalysisResult[];
+  dispositions?: HumanDisposition[];
   analysis?: AnalysisResult | null;
   disposition?: HumanDisposition | null;
   limitations?: string[];
@@ -250,6 +257,11 @@ export interface ExportResult {
 
 export interface VerificationResult {
   valid: boolean;
+  bundle_id: string;
+  case_id: string;
+  case_revision: number;
+  part_identity: { part_id: string; cad_revision: string };
+  payload_sha256: string;
   bundle_sha256: string;
   artifact_count: number;
   errors?: string[];

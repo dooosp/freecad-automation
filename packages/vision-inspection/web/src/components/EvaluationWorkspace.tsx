@@ -1,8 +1,10 @@
+import { useState } from "react";
 import type { Copy } from "../copy";
+import { EvaluationGalleryExplorer, evaluationExplorerCopy } from "./EvaluationGalleryExplorer";
+import type { GalleryFocusRequest } from "./EvaluationGalleryExplorer";
 import type {
   E1EvaluationSnapshot,
   EvaluationGateStatus,
-  EvaluationGalleryItem,
   EvaluationMetric,
   EvaluationProfile,
   EvaluationSlice,
@@ -27,7 +29,6 @@ const PROFILE_CASE_COUNTS = {
   full: 480,
 } as const;
 
-const GALLERY_LIMIT = 8;
 const REPRODUCTION_COMMANDS = [
   "make evaluate-e1-mini",
   "make evaluate-e1-full",
@@ -121,112 +122,6 @@ function SectionTitle({
       <h3 id={id}>{title}</h3>
       <p>{hint}</p>
     </div>
-  );
-}
-
-function GalleryAsset({
-  caseId,
-  label,
-  unavailable,
-  url,
-}: {
-  caseId: string;
-  label: string;
-  unavailable: string;
-  url: string | null;
-}) {
-  return (
-    <div className="evaluation-gallery-asset">
-      <span>{label}</span>
-      {url ? (
-        <img
-          src={url}
-          alt={`${caseId} — ${label}`}
-          loading="lazy"
-          decoding="async"
-        />
-      ) : (
-        <div className="evaluation-gallery-asset-missing" role="img" aria-label={`${label}: ${unavailable}`}>
-          <span aria-hidden="true">∅</span>
-          <small>{unavailable}</small>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function GalleryCase({ item, copy }: { item: EvaluationGalleryItem; copy: Copy }) {
-  const evaluationCopy = copy.evaluation;
-  const assets = [
-    [evaluationCopy.referenceAsset, item.assets.reference_image_url],
-    [evaluationCopy.inspectionAsset, item.assets.inspection_image_url],
-    [evaluationCopy.authoritativeMaskAsset, item.assets.authoritative_mask_url],
-    [evaluationCopy.predictedMaskAsset, item.assets.predicted_mask_url],
-    [evaluationCopy.overlayAsset, item.assets.overlay_url],
-  ] as const;
-  const hashes = [
-    [evaluationCopy.sourceReferenceHash, item.source_hashes.reference_sha256],
-    [evaluationCopy.sourceInspectionHash, item.source_hashes.inspection_sha256],
-    [evaluationCopy.sourceAuthoritativeMaskHash, item.source_hashes.authoritative_mask_sha256],
-    [evaluationCopy.sourcePredictedMaskHash, item.source_hashes.predicted_mask_sha256],
-  ] as const;
-
-  return (
-    <figure>
-      <figcaption>
-        <div className="evaluation-gallery-heading">
-          <strong>{item.case_id}</strong>
-          <span>{formatIdentifierLabel(item.category)}</span>
-        </div>
-      </figcaption>
-      <div
-        className="evaluation-gallery-assets"
-        role="group"
-        aria-label={`${item.case_id}: ${evaluationCopy.galleryTitle}`}
-      >
-        {assets.map(([label, url]) => (
-          <GalleryAsset
-            caseId={item.case_id}
-            key={label}
-            label={label}
-            unavailable={evaluationCopy.assetUnavailable}
-            url={url}
-          />
-        ))}
-      </div>
-      <div className="evaluation-gallery-evidence">
-        <dl className="evaluation-gallery-metadata">
-          <div><dt>{evaluationCopy.category}</dt><dd>{formatIdentifierLabel(item.category)}</dd></div>
-          <div><dt>{evaluationCopy.part}</dt><dd>{item.part_id}</dd></div>
-          <div><dt>{evaluationCopy.cadRevision}</dt><dd>{item.cad_revision}</dd></div>
-          <div>
-            <dt>{evaluationCopy.expectedFeature}</dt>
-            <dd>{item.expected_feature_id ?? evaluationCopy.notRecorded}</dd>
-          </div>
-          <div>
-            <dt>{evaluationCopy.predictedFeature}</dt>
-            <dd>{item.predicted_feature_id ?? evaluationCopy.notRecorded}</dd>
-          </div>
-          <div><dt>{evaluationCopy.score}</dt><dd>{item.score === null ? "—" : String(item.score)}</dd></div>
-          <div><dt>{evaluationCopy.galleryThreshold}</dt><dd>{item.threshold.toFixed(4)}</dd></div>
-          <div>
-            <dt>{evaluationCopy.failureReason}</dt>
-            <dd>{item.failure_reason ?? evaluationCopy.notRecorded}</dd>
-          </div>
-        </dl>
-        <div className="evaluation-source-hashes">
-          <h4>{evaluationCopy.sourceHashes}</h4>
-          <dl>
-            {hashes.map(([label, digest]) => (
-              <div key={label}>
-                <dt>{label}</dt>
-                <dd>{digest ? <code>{digest}</code> : evaluationCopy.notRecorded}</dd>
-              </div>
-            ))}
-          </dl>
-        </div>
-      </div>
-    </figure>
   );
 }
 
@@ -339,6 +234,12 @@ export function EvaluationWorkspace({
   onProfileChange,
 }: EvaluationWorkspaceProps) {
   const evaluationCopy = copy.evaluation;
+  const explorerCopy = evaluationExplorerCopy[locale];
+  const [galleryFocusRequest, setGalleryFocusRequest] = useState<
+    (GalleryFocusRequest & { snapshotKey: string }) | null
+  >(null);
+  const snapshotKey = snapshot ? `${snapshot.profile}:${snapshot.result_sha256}` : "";
+  const retainedCaseIds = new Set(snapshot?.gallery.map((item) => item.case_id));
 
   return (
     <section className="evaluation-workspace" aria-labelledby="evaluation-title">
@@ -556,6 +457,7 @@ export function EvaluationWorkspace({
                   {evaluationCopy.showingDistribution}
                   {` ${snapshot.positive_case_distribution.length.toLocaleString()} ${evaluationCopy.positiveCases}`}
                 </p>
+                <p className="evaluation-gallery-links-hint">{explorerCopy.linksHint}</p>
                 <div
                   className="evaluation-table-scroll evaluation-distribution-scroll"
                   role="region"
@@ -579,7 +481,18 @@ export function EvaluationWorkspace({
                     <tbody>
                       {snapshot.positive_case_distribution.map((item) => (
                         <tr key={item.case_id}>
-                          <th scope="row"><code>{item.case_id}</code></th>
+                          <th scope="row">
+                            {retainedCaseIds.has(item.case_id) ? <button type="button"
+                              className="evaluation-case-gallery-link"
+                              aria-label={`${explorerCopy.viewGallery} ${item.case_id}`}
+                              onClick={() => setGalleryFocusRequest((previous) => ({
+                                caseId: item.case_id,
+                                requestId: (previous?.requestId ?? 0) + 1,
+                                snapshotKey,
+                              }))}>
+                              <code>{item.case_id}</code>
+                            </button> : <code>{item.case_id}</code>}
+                          </th>
                           <td>{item.defect_type ? formatIdentifierLabel(item.defect_type) : "—"}</td>
                           <td>{item.severity ?? "—"}</td>
                           <td>{item.dice.toFixed(4)}</td>
@@ -686,21 +599,8 @@ export function EvaluationWorkspace({
 
           <section className="evaluation-section" aria-labelledby="evaluation-gallery-title">
             <SectionTitle id="evaluation-gallery-title" title={evaluationCopy.galleryTitle} hint={evaluationCopy.galleryHint} />
-            {snapshot.gallery.length > 0 ? (
-              <>
-                <p className="gallery-count" role="status">
-                  {evaluationCopy.showingGallery} {Math.min(snapshot.gallery.length, GALLERY_LIMIT)}
-                  {` ${evaluationCopy.ofGallery} ${snapshot.gallery_total} ${evaluationCopy.galleryItems}`}
-                </p>
-                <div className="evaluation-gallery">
-                  {snapshot.gallery.slice(0, GALLERY_LIMIT).map((item) => (
-                    <GalleryCase key={item.gallery_item_id} item={item} copy={copy} />
-                  ))}
-                </div>
-              </>
-            ) : (
-              <p className="evaluation-section-empty">{evaluationCopy.noGallery}</p>
-            )}
+            <EvaluationGalleryExplorer key={snapshotKey} gallery={snapshot.gallery} copy={copy} locale={locale}
+              focusRequest={galleryFocusRequest?.snapshotKey === snapshotKey ? galleryFocusRequest : null} />
           </section>
 
           <section className="evaluation-section" aria-labelledby="evaluation-reproduction-title">

@@ -9,7 +9,7 @@ interface CaseRailProps {
   copy: Copy;
   busy: boolean;
   onSelect: (id: string) => void;
-  onCreate: (partId: string, revision: string) => Promise<void>;
+  onCreate: (partId: string, revision: string) => Promise<boolean>;
   onCreateDemo: () => Promise<void>;
 }
 
@@ -29,7 +29,7 @@ export function CaseRail({
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!partId.trim() || !revision.trim()) return;
-    await onCreate(partId.trim(), revision.trim());
+    if (!await onCreate(partId.trim(), revision.trim())) return;
     setPartId("");
     setRevision("");
     setShowForm(false);
@@ -93,6 +93,7 @@ export function CaseRail({
               type="button"
               aria-current={selected ? "true" : undefined}
               key={id}
+              disabled={busy}
               onClick={() => onSelect(id)}
             >
               <span className="case-card-topline">

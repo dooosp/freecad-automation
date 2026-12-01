@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import type { Copy } from "../copy";
 import type { Decision, HumanDisposition } from "../types";
 
@@ -7,6 +7,7 @@ interface DispositionPanelProps {
   copy: Copy;
   disabled: boolean;
   exporting: boolean;
+  exportDisabled?: boolean;
   onSubmit: (decision: Decision, reviewer: string, note: string) => Promise<void>;
   onExport: () => Promise<void>;
 }
@@ -18,6 +19,7 @@ export function DispositionPanel({
   copy,
   disabled,
   exporting,
+  exportDisabled = false,
   onSubmit,
   onExport,
 }: DispositionPanelProps) {
@@ -25,12 +27,6 @@ export function DispositionPanel({
   const [reviewer, setReviewer] = useState(current?.reviewer ?? "");
   const [note, setNote] = useState(current?.note ?? "");
 
-  useEffect(() => {
-    if (!current) return;
-    setDecision(current.decision);
-    setReviewer(current.reviewer);
-    setNote(current.note);
-  }, [current]);
 
   const labels: Record<Decision, string> = {
     accept: copy.accept,
@@ -101,7 +97,7 @@ export function DispositionPanel({
       <button
         className="button button-export button-full"
         type="button"
-        disabled={!current || exporting}
+        disabled={!current || exporting || exportDisabled}
         onClick={() => void onExport()}
       >
         <span aria-hidden="true">⇩</span>

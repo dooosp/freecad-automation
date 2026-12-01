@@ -1,7 +1,8 @@
-import type { ChangeEvent } from "react";
+import { useState, type ChangeEvent } from "react";
 import type { Copy } from "../copy";
-import type { InspectionCase } from "../types";
+import type { ImageArtifact, InspectionCase, Locale } from "../types";
 import { PartPreview } from "./PartPreview";
+import { viewerCopy } from "./inspectionViewerCopy";
 import { StatusPill } from "./StatusPill";
 
 interface InspectionWorkspaceProps {
@@ -13,6 +14,36 @@ interface InspectionWorkspaceProps {
   onAnalyze: () => Promise<void>;
   onUploadReference: (file: File) => Promise<void>;
   onUploadInspection: (file: File) => Promise<void>;
+  selectedImageId?: string | null;
+  onImageSelect?: (imageId: string) => void;
+  locale?: Locale;
+}
+
+function ImageChoice({ image, index, selected, disabled, locale, onSelect }: {
+  image: ImageArtifact;
+  index: number;
+  selected: boolean;
+  disabled: boolean;
+  locale: Locale;
+  onSelect: () => void;
+}) {
+  const [failed, setFailed] = useState(false);
+  const labels = viewerCopy[locale];
+  return (
+    <button
+      className="inspection-image-choice"
+      type="button"
+      disabled={disabled}
+      aria-label={`${labels.selectImage} ${index + 1}: ${image.filename}`}
+      aria-pressed={selected}
+      onClick={onSelect}
+    >
+      {image.url && !failed ? (
+        <img src={image.url} alt="" onError={() => setFailed(true)} />
+      ) : <span className="inspection-thumbnail-failure">{labels.thumbnailFailed}</span>}
+      <span title={image.filename}>{index + 1} · {image.filename}</span>
+    </button>
+  );
 }
 
 function ImageUpload({
@@ -58,11 +89,25 @@ export function InspectionWorkspace({
   onAnalyze,
   onUploadReference,
   onUploadInspection,
+  selectedImageId,
+  onImageSelect,
+  locale = "en",
 }: InspectionWorkspaceProps) {
-  const analysis = inspectionCase.analysis;
-  const inspectionImage = analysis
-    ? inspectionCase.inspection_images.find((image) => image.id === analysis.inspection_image_id)
+  const labels = viewerCopy[locale];
+  const [zoom, setZoom] = useState(1);
+  const [panX, setPanX] = useState(0);
+  const [panY, setPanY] = useState(0);
+  const [overlayOpacity, setOverlayOpacity] = useState(72);
+  const transform = { zoom, panX, panY };
+  const inspectionImage = selectedImageId
+    ? inspectionCase.inspection_images.find((image) => image.id === selectedImageId)
+    : inspectionCase.analysis
+    ? inspectionCase.inspection_images.find((image) => image.id === inspectionCase.analysis?.inspection_image_id)
     : inspectionCase.inspection_images[0];
+  // A selected image must never borrow a different image's analysis or mask.
+  const analysis = inspectionCase.analysis?.inspection_image_id === inspectionImage?.id
+    ? inspectionCase.analysis : null;
+  const selectedIndex = inspectionCase.inspection_images.findIndex((image) => image.id === inspectionImage?.id);
   const mappedFeatures = analysis?.feature_mappings.filter(
     (feature) => feature.feature_id !== "unmapped" && feature.anomaly_score > 0,
   ) ?? [];
@@ -105,7 +150,7 @@ export function InspectionWorkspace({
           <button
             className="button button-primary"
             type="button"
-            disabled={busy || !inspectionCase.reference_image || inspectionCase.inspection_images.length === 0}
+            disabled={busy || !inspectionCase.reference_image || !inspectionImage}
             onClick={() => void onAnalyze()}
           >
             <span aria-hidden="true">◎</span>
@@ -131,6 +176,28 @@ export function InspectionWorkspace({
         </label>
       </div>
 
+      {inspectionCase.inspection_images.length > 0 ? (
+        <div className="inspection-image-browser" role="group" aria-label={labels.images}>
+          <p>
+            <span>{labels.images}</span>
+            <span>{labels.imagePosition} {selectedIndex >= 0 ? selectedIndex + 1 : "—"} / {inspectionCase.inspection_images.length}</span>
+          </p>
+          <div className="inspection-image-choices">
+            {inspectionCase.inspection_images.map((image, index) => (
+              <ImageChoice
+                key={`${image.id}:${image.url}`}
+                image={image}
+                index={index}
+                selected={image.id === inspectionImage?.id}
+                disabled={busy || !onImageSelect}
+                locale={locale}
+                onSelect={() => onImageSelect?.(image.id)}
+              />
+            ))}
+          </div>
+        </div>
+      ) : null}
+
       <div className="image-comparison">
         <figure>
           <figcaption>
@@ -143,6 +210,8 @@ export function InspectionWorkspace({
               showOverlay={false}
               imageUrl={inspectionCase.reference_image.url}
               alt={`${copy.reference}: ${inspectionCase.part_id} ${inspectionCase.revision}`}
+              locale={locale}
+              transform={transform}
             />
           ) : (
             <div className="empty-image-state">
@@ -163,8 +232,11 @@ export function InspectionWorkspace({
               imageUrl={inspectionImage.url}
               maskUrl={analysis?.mask_url ?? analysis?.mask?.url}
               alt={inspectionAlt}
+              locale={locale}
+              transform={transform}
+              overlayOpacity={overlayOpacity / 100}
             />
-          ) : analysis ? (
+          ) : inspectionCase.analysis || selectedImageId ? (
             <div className="binding-failure" role="alert">{copy.bindingMissing}</div>
           ) : (
             <div className="empty-image-state">
@@ -173,6 +245,34 @@ export function InspectionWorkspace({
             </div>
           )}
         </figure>
+      </div>
+
+      <div className="viewer-controls" role="group" aria-label={copy.imageComparison}>
+        <label>
+          <span>{labels.zoom}<output aria-hidden="true">{zoom.toFixed(2)}×</output></span>
+          <input type="range" min="1" max="4" step="0.05" value={zoom} aria-label={labels.zoom}
+            onChange={(event) => setZoom(Number(event.target.value))} />
+        </label>
+        <label>
+          <span>{labels.panX}<output aria-hidden="true">{panX}%</output></span>
+          <input type="range" min="-50" max="50" step="1" value={panX} aria-label={labels.panX}
+            onChange={(event) => setPanX(Number(event.target.value))} />
+        </label>
+        <label>
+          <span>{labels.panY}<output aria-hidden="true">{panY}%</output></span>
+          <input type="range" min="-50" max="50" step="1" value={panY} aria-label={labels.panY}
+            onChange={(event) => setPanY(Number(event.target.value))} />
+        </label>
+        <label>
+          <span>{labels.opacity}<output aria-hidden="true">{overlayOpacity}%</output></span>
+          <input type="range" min="0" max="100" step="1" value={overlayOpacity} aria-label={labels.opacity}
+            disabled={!analysis || !showOverlay}
+            onChange={(event) => setOverlayOpacity(Number(event.target.value))} />
+        </label>
+        <button className="button button-quiet" type="button" onClick={() => {
+          setZoom(1); setPanX(0); setPanY(0); setOverlayOpacity(72);
+        }}>{labels.reset}</button>
+        <p className="viewer-control-hint">{labels.synchronized}</p>
       </div>
 
       <div className="metrics-strip" aria-label={copy.inspectionMetrics}>

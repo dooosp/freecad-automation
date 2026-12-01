@@ -12,6 +12,17 @@ verifies declared production-source edges plus prohibited source capabilities.
 It is not a Python sandbox or proof of every possible runtime behavior. Tests
 and fixed validation subprocesses are a separate audited boundary.
 
+Within a process, the scanner can reuse an immutable completed module analysis
+only when the exact source bytes, relative filename, module identity, repository
+module set, and projected module set match. Every scan still rereads and hashes
+the bounded inputs, verifies Git tracking and projection completeness, and
+rebuilds and authorizes the dependency graph. No AST, mutable analyzer, or whole
+repository authorization is cached. The cache retains at most 64 entries and
+bypasses sources larger than 512 KiB or module sets with more than 256 members;
+these bounds do not claim an exact total
+memory limit for the retained results and module sets. Nothing is persisted to
+disk, and the fixed validation commands and timeouts remain unchanged.
+
 `verify` always prints its JSON report. Its process status is nonzero when the
 report says `study_valid: false`; a valid read-only `PENDING` report exits zero.
 

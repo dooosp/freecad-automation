@@ -87,6 +87,17 @@ When the local registry is empty, the UI offers an explicit button to create a
 deterministic seeded case; page load never performs an automatic mutation.
 English and Korean are available from the header.
 
+The workbench lets you select each inspection image, inspect its bound analysis
+and review history, and compare reference and inspection images with synchronized
+zoom, pan, and mask opacity. Unavailable images or masks show an explicit failure
+and retry control. Use **Refresh case** after a revision conflict and review the
+latest evidence before submitting again; writes are never retried automatically.
+
+After exporting, **Download verified ZIP** saves the exact verified bytes, with
+the full SHA-256 and snapshot identity shown alongside. **Verify local ZIP** checks
+an existing archive independently without importing or modifying a case. An
+export remains a snapshot of its displayed case revision.
+
 ## Validation
 
 ```bash
@@ -121,6 +132,10 @@ threshold lock, result, repeatability manifests, bounded gallery, and inventory
 beneath `data/e1-evaluation/<profile>/`. Use a fresh `E1_OUTPUT_ROOT` for another
 run rather than overwriting evidence. The Evaluation tab and its read-only API
 display only already-published artifacts; they cannot start an evaluation.
+The error explorer supports category and feature filters, loading additional
+retained examples, and enlarged evidence images. Matching positive-case rows can
+open their retained gallery evidence. These examples are a bounded selection,
+not a complete inventory of every evaluation failure.
 
 The frozen protocol is `mvs-e1` `1.3.0`, canonical SHA-256
 `140887fb9e9980c8f7854d2d9f8b0a927aee4994fb74ee2535aa109f19fa7d99`.

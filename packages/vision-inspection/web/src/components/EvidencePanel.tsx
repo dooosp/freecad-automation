@@ -4,19 +4,20 @@ import type { InspectionCase } from "../types";
 interface EvidencePanelProps {
   inspectionCase: InspectionCase;
   copy: Copy;
+  selectedImageId?: string;
 }
 
 function displayHash(value?: string): string {
   return value || "—";
 }
 
-export function EvidencePanel({ inspectionCase, copy }: EvidencePanelProps) {
+export function EvidencePanel({ inspectionCase, copy, selectedImageId }: EvidencePanelProps) {
   const analysis = inspectionCase.analysis;
   const analyzedInspection = analysis
     ? inspectionCase.inspection_images.find(
         (image) => image.id === analysis.inspection_image_id,
       )
-    : inspectionCase.inspection_images[0];
+    : inspectionCase.inspection_images.find((image) => image.id === selectedImageId) ?? inspectionCase.inspection_images[0];
   const evidence = [
     { label: copy.caseIdentity, ready: Boolean(inspectionCase.part_id && inspectionCase.revision), value: `${inspectionCase.part_id} · ${inspectionCase.revision}` },
     { label: copy.caseRevision, ready: Boolean(inspectionCase.case_revision), value: `R${inspectionCase.case_revision ?? 1}` },

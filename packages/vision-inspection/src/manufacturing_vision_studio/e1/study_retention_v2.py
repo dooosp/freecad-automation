@@ -16,6 +16,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from enum import Enum
+from functools import lru_cache
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
 from typing import Any, Literal, NoReturn, cast
@@ -51,6 +52,8 @@ _SHA1_LENGTH = 40
 _SHA256_LENGTH = 64
 _MAX_INPUT_BYTES = 4 * 1024 * 1024
 _MAX_PROJECTED_BYTES = 25 * 1024 * 1024
+_MAX_CACHED_SOURCE_BYTES = 512 * 1024
+_MAX_CACHED_MODULE_CONTEXT = 256
 _GIT_TIMEOUT_SECONDS = 30
 _GIT_OUTPUT_LIMIT_BYTES = 1024 * 1024
 _STUDY_ID = "e1-feasibility-separability"
@@ -6255,6 +6258,65 @@ def _snapshot_study_implementation_projection(
     return tuple(entries), MappingProxyType(payloads)
 
 
+def _analyze_projected_source_uncached(
+    source_bytes: bytes,
+    relative_filename: str,
+    source_module: str,
+    known_modules: frozenset[str],
+    projected_modules: frozenset[str],
+) -> _ModuleFlowResult:
+    try:
+        tree = ast.parse(source_bytes, filename=relative_filename)
+    except (SyntaxError, ValueError) as exc:
+        raise StudyRetentionError(
+            f"projected Python could not be parsed: {relative_filename}"
+        ) from exc
+    initializer_policy = _validate_initializer_policy(
+        source_module, tree, projected_modules,
+    )
+    analyzer = _SourceFlowAnalyzer(
+        source_module=source_module,
+        known_modules=known_modules,
+        initializer_policy=initializer_policy,
+    )
+    return analyzer.analyze(tree)
+
+
+@lru_cache(maxsize=64)
+def _cached_analyze_projected_source(
+    source_bytes: bytes,
+    relative_filename: str,
+    source_module: str,
+    known_modules: frozenset[str],
+    projected_modules: frozenset[str],
+) -> _ModuleFlowResult:
+    """Retain only immutable whole-module results, keyed by exact bytes and context."""
+
+    return _analyze_projected_source_uncached(
+        source_bytes, relative_filename, source_module, known_modules, projected_modules,
+    )
+
+
+def _analyze_projected_source(
+    source_bytes: bytes,
+    relative_filename: str,
+    source_module: str,
+    known_modules: frozenset[str],
+    projected_modules: frozenset[str],
+) -> _ModuleFlowResult:
+    if (
+        len(source_bytes) > _MAX_CACHED_SOURCE_BYTES
+        or len(known_modules) > _MAX_CACHED_MODULE_CONTEXT
+        or len(projected_modules) > _MAX_CACHED_MODULE_CONTEXT
+    ):
+        return _analyze_projected_source_uncached(
+            source_bytes, relative_filename, source_module, known_modules, projected_modules,
+        )
+    return _cached_analyze_projected_source(
+        source_bytes, relative_filename, source_module, known_modules, projected_modules,
+    )
+
+
 def scan_study_dependencies(
     protocol: StudyProtocolV2,
     *,
@@ -6269,6 +6331,7 @@ def scan_study_dependencies(
     )
     projection_sha256 = canonical_json_hash([entry.as_record() for entry in projection])
     module_to_path = _projected_modules(protocol.implementation_projection_paths())
+    projected_modules = frozenset(module_to_path)
     known_modules = _repository_modules(root)
     study_owned = frozenset(
         f"manufacturing_vision_studio.e1.{name}"
@@ -6287,21 +6350,9 @@ def scan_study_dependencies(
         if existing is not None:
             return existing
         relative = module_to_path[module]
-        try:
-            tree = ast.parse(projection_payloads[relative], filename=relative)
-        except (SyntaxError, ValueError) as exc:
-            raise StudyRetentionError(f"projected Python could not be parsed: {relative}") from exc
-        initializer_policy = _validate_initializer_policy(
-            module,
-            tree,
-            frozenset(module_to_path),
+        result = _analyze_projected_source(
+            projection_payloads[relative], relative, module, known_modules, projected_modules,
         )
-        analyzer = _SourceFlowAnalyzer(
-            source_module=module,
-            known_modules=known_modules,
-            initializer_policy=initializer_policy,
-        )
-        result = analyzer.analyze(tree)
         flow_results[module] = result
         return result
 

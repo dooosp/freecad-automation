@@ -61,7 +61,7 @@ test("engineer reviews deterministic evidence and exports a verified bundle", as
   await page.getByRole("button", { name: "Record disposition" }).focus();
   await page.keyboard.press("Enter");
 
-  await expect(page.getByText("needs_review", { exact: true })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Evidence integrity" }).getByText("needs_review", { exact: true })).toBeVisible();
   const exportButton = page.getByRole("button", { name: "Export verified bundle" });
   await expect(exportButton).toBeEnabled();
   await exportButton.click();

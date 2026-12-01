@@ -522,6 +522,107 @@ test("surfaces loading, safe error, and empty states without issuing evaluation 
   expect(mocks.getWriteRequests()).toEqual([]);
 });
 
+test("explores every retained item with category and expected-or-predicted feature filters", async ({ page }) => {
+  const mocks = await installApiMocks(page, async (route, _call, profile) => {
+    await route.fulfill({ json: evaluationResult(profile === "full" ? "full" : "mini") });
+  });
+  await page.goto("/");
+  await page.getByRole("tab", { name: "E1 Evaluation" }).click();
+
+  const gallery = page.locator(".evaluation-gallery");
+  await expect(gallery.locator("figure")).toHaveCount(8);
+  await page.getByRole("button", { name: "Load more retained items" }).click();
+  await expect(gallery.locator("figure")).toHaveCount(9);
+  await expect(gallery.locator("figure").last()).toContainText("e1-case-09");
+  await expect(page.getByRole("button", { name: "Load more retained items" })).toHaveCount(0);
+  await expect(page.getByText(/Retained examples.*complete failure count/)).toBeVisible();
+
+  await page.getByRole("combobox", { name: "Failure category" }).selectOption("low_dice");
+  await expect(gallery.locator("figure")).toHaveCount(4);
+  await page.getByRole("combobox", { name: "Expected or predicted feature" }).selectOption("edge_feature");
+  await expect(gallery.locator("figure")).toHaveCount(0);
+  await expect(page.getByText("No retained items match these filters.", { exact: true })).toBeVisible();
+  await page.getByRole("combobox", { name: "Failure category" }).selectOption("");
+  await expect(gallery.locator("figure")).toHaveCount(4);
+  await expect(gallery.locator("figure").first()).toContainText("e1-case-02");
+  await page.getByRole("combobox", { name: "Expected or predicted feature" }).selectOption("top_face");
+  await expect(gallery.locator("figure")).toHaveCount(8);
+  await page.getByRole("combobox", { name: "Failure category" }).selectOption("wrong_feature_mapping");
+  await expect(gallery.locator("figure")).toHaveCount(4);
+  await page.getByRole("button", { name: "Clear gallery filters" }).click();
+  await expect(gallery.locator("figure")).toHaveCount(8);
+
+  await page.getByRole("button", { name: /Full.*480.*cases/ }).click();
+  await expect(page.getByRole("combobox", { name: "Failure category" })).toHaveValue("");
+  await expect(gallery.locator("figure")).toHaveCount(8);
+  await page.getByRole("button", { name: "한국어" }).click();
+  await expect(page.getByRole("combobox", { name: "실패 유형" })).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "예상 또는 예측 피처" })).toBeVisible();
+  await page.getByRole("button", { name: "보존된 항목 더 보기" }).click();
+  await expect(gallery.locator("figure")).toHaveCount(9);
+  expect(mocks.getWriteRequests()).toEqual([]);
+});
+
+test("links a positive-case metric row to retained evidence beyond the first page", async ({ page }) => {
+  const result = evaluationResult("mini");
+  result.metrics.pixel_level.positive_case_distribution[0]!.case_id = "e1-case-09";
+  const mocks = await installApiMocks(page, async (route) => {
+    await route.fulfill({ json: result });
+  });
+  await page.goto("/");
+  await page.getByRole("tab", { name: "E1 Evaluation" }).click();
+  const distribution = page.getByRole("table", { name: "E1 positive-case Dice and IoU distribution" });
+  await expect(distribution.getByRole("button", { name: "View retained gallery for e1-positive-02" })).toHaveCount(0);
+  await page.getByRole("combobox", { name: "Failure category" }).selectOption("revision_mismatch");
+  await expect(page.locator(".evaluation-gallery figure")).toHaveCount(1);
+  await distribution.getByRole("button", { name: "View retained gallery for e1-case-09" }).click();
+  const target = page.locator(".evaluation-gallery figure").filter({ hasText: "e1-case-09" });
+  await expect(target).toBeFocused();
+  await expect(target).toBeInViewport();
+  await expect(page.getByRole("combobox", { name: "Failure category" })).toHaveValue("");
+  expect(mocks.getWriteRequests()).toEqual([]);
+});
+
+test("shows image load failure, retries the asset, and enlarges it with keyboard dismissal", async ({ page }) => {
+  const mocks = await installApiMocks(page, async (route) => {
+    await route.fulfill({ json: evaluationResult("mini") });
+  });
+  let assetAttempts = 0;
+  await page.route("**/api/v1/e1/evaluation/assets/mini/e1-case-02/inspection.png", async (route) => {
+    assetAttempts += 1;
+    if (assetAttempts === 1) await route.fulfill({ status: 503, body: "Unavailable" });
+    else await fulfillGallery(route);
+  });
+  await page.goto("/");
+  await page.getByRole("tab", { name: "E1 Evaluation" }).click();
+  const galleryCase = page.locator(".evaluation-gallery figure").filter({ hasText: "e1-case-02" });
+  const inspectionAsset = galleryCase.locator(".evaluation-gallery-asset").filter({ hasText: "Inspection" });
+  await inspectionAsset.scrollIntoViewIfNeeded();
+  await expect(inspectionAsset.getByRole("alert")).toContainText("Image could not be loaded.");
+  await inspectionAsset.getByRole("button", { name: "Retry image" }).click();
+  await expect.poll(() => inspectionAsset.locator("img").evaluate((image) =>
+    image.complete && image.naturalWidth > 0,
+  )).toBe(true);
+  await expect(inspectionAsset.getByRole("alert")).toHaveCount(0);
+
+  const enlarge = inspectionAsset.getByRole("button", { name: "Enlarge e1-case-02 — Inspection" });
+  await enlarge.click();
+  const dialog = page.getByRole("dialog", { name: "e1-case-02 — Inspection" });
+  await expect(dialog).toBeVisible();
+  await expect.poll(() => dialog.locator("img").evaluate((image) => image.naturalWidth)).toBeGreaterThan(0);
+  const imageBox = await dialog.locator("img").boundingBox();
+  expect(imageBox?.width).toBeGreaterThan(400);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(dialog).toBeVisible();
+  const dialogBox = await dialog.boundingBox();
+  expect(dialogBox!.x).toBeGreaterThanOrEqual(0);
+  expect(dialogBox!.x + dialogBox!.width).toBeLessThanOrEqual(390);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(enlarge).toBeFocused();
+  expect(mocks.getWriteRequests()).toEqual([]);
+});
+
 test("renders calibration HOLD without inventing zero-valued test metrics", async ({ page }) => {
   const mocks = await installApiMocks(page, async (route) => {
     await route.fulfill({ json: calibrationHoldResult() });

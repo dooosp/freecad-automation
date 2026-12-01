@@ -54,103 +54,93 @@ function normalizeImage(value: unknown): InspectionCase["inspection_images"][num
   };
 }
 
+function normalizeAnalysis(raw: JsonObject): NonNullable<InspectionCase["analysis"]> | null {
+  if (!isObject(raw.completed_output) || !isObject(raw.input_binding)) return null;
+  const completed = raw.completed_output;
+  const binding = raw.input_binding;
+  const pipeline = isObject(raw.pipeline) ? raw.pipeline : {};
+  const model = isObject(raw.model) ? raw.model : {};
+  const mask = isObject(completed.mask) ? completed.mask : null;
+  const id = asString(raw.analysis_id);
+  if (!id || !asString(binding.inspection_image_id)) return null;
+  const maskUrl = `${API_ROOT}/analyses/${encodeURIComponent(id)}/mask`;
+  return {
+    analysis_id: id,
+    case_revision: asNumber(raw.case_revision),
+    reference_image_id: asString(binding.reference_image_id),
+    inspection_image_id: asString(binding.inspection_image_id),
+    pipeline_version: `${asString(pipeline.pipeline_id)}@${asString(pipeline.pipeline_version)}`,
+    model_version: `${asString(model.model_id)}@${asString(model.model_version)}`,
+    configuration_hash: asString(raw.configuration_sha256),
+    anomaly_score: asNumber(completed.anomaly_score),
+    threshold: asNumber(completed.threshold),
+    verdict: asString(completed.automated_classification, "indeterminate") as NonNullable<InspectionCase["analysis"]>["verdict"],
+    mask: mask ? {
+      id: `mask-${id}`, filename: `${id}.mask.png`, sha256: asString(mask.sha256),
+      media_type: asString(mask.media_type, "image/png"),
+      width: asNumber(mask.width_px), height: asNumber(mask.height_px), role: "mask", url: maskUrl,
+    } : undefined,
+    mask_url: mask ? maskUrl : undefined,
+    feature_mappings: Array.isArray(completed.feature_findings)
+      ? completed.feature_findings.filter(isObject).map((finding) => ({
+          feature_id: asString(finding.feature_id, "unmapped"),
+          label: asString(finding.feature_id, "unmapped"),
+          anomaly_score: asNumber(finding.anomaly_score),
+        })) : [],
+    created_at: asString(raw.produced_at),
+  };
+}
+
 function normalizeCase(payload: unknown): InspectionCase {
   if (!isObject(payload)) throw new ApiError("Malformed case response", 500);
   if (typeof payload.part_id === "string" && Array.isArray(payload.inspection_images)) {
     return payload as unknown as InspectionCase;
   }
-
   const document = isObject(payload.case) ? payload.case : payload;
   const identity = isObject(document.part_identity) ? document.part_identity : {};
   const images = Array.isArray(payload.images)
-    ? payload.images.map(normalizeImage).filter((item) => item !== null)
-    : [];
-  const analyses = Array.isArray(payload.analyses) ? payload.analyses.filter(isObject) : [];
-  const dispositions = Array.isArray(payload.dispositions) ? payload.dispositions.filter(isObject) : [];
-  const latestAnalysis = analyses.at(-1);
-  const inputBinding = latestAnalysis && isObject(latestAnalysis.input_binding)
-    ? latestAnalysis.input_binding
-    : {};
-  const completed = latestAnalysis && isObject(latestAnalysis.completed_output)
-    ? latestAnalysis.completed_output
-    : null;
-  const pipeline = latestAnalysis && isObject(latestAnalysis.pipeline) ? latestAnalysis.pipeline : {};
-  const model = latestAnalysis && isObject(latestAnalysis.model) ? latestAnalysis.model : {};
-  const rawMask = completed && isObject(completed.mask) ? completed.mask : null;
-  const analysisId = latestAnalysis ? asString(latestAnalysis.analysis_id) : "";
-  const latestDisposition = dispositions.at(-1);
-  const reviewer = latestDisposition && isObject(latestDisposition.reviewer)
-    ? latestDisposition.reviewer
-    : {};
+    ? payload.images.map(normalizeImage).filter((item) => item !== null) : [];
+  const analyses = Array.isArray(payload.analyses)
+    ? payload.analyses.filter(isObject).map(normalizeAnalysis).filter((item) => item !== null) : [];
+  const dispositions = Array.isArray(payload.dispositions)
+    ? payload.dispositions.filter(isObject).map((raw) => {
+        const reviewer = isObject(raw.reviewer) ? raw.reviewer : {};
+        const binding = isObject(raw.analysis_binding) ? raw.analysis_binding : {};
+        return {
+          disposition_id: asString(raw.disposition_id),
+          analysis_id: asString(binding.analysis_id),
+          case_revision: asNumber(raw.case_revision),
+          decision: asString(raw.decision, "needs_review") as NonNullable<InspectionCase["disposition"]>["decision"],
+          reviewer: asString(reviewer.display_name || reviewer.reviewer_id),
+          note: asString(raw.rationale), created_at: asString(raw.recorded_at),
+        };
+      }) : [];
+  const analysis = analyses.at(-1) ?? null;
   const caseId = asString(document.case_id || document.id);
-  const reference = images.find((image) => image.role === "reference") ?? null;
-  const inspectionImages = images.filter((image) => image.role === "inspection");
-
   return {
-    id: caseId,
-    case_id: caseId,
-    case_revision: asNumber(document.case_revision, 1),
+    id: caseId, case_id: caseId, case_revision: asNumber(document.case_revision, 1),
     part_id: asString(identity.part_id || document.part_id),
     revision: asString(identity.cad_revision || document.revision),
     status: asString(document.status, "draft") as InspectionCase["status"],
-    created_at: asString(document.created_at),
-    updated_at: asString(document.updated_at),
-    reference_image: reference,
-    inspection_images: inspectionImages,
-    analysis: latestAnalysis && completed
-      ? {
-          analysis_id: analysisId,
-          inspection_image_id: asString(inputBinding.inspection_image_id),
-          pipeline_version: `${asString(pipeline.pipeline_id, "baseline.diff")}@${asString(pipeline.pipeline_version, "1.0.0")}`,
-          model_version: `${asString(model.model_id, "deterministic-difference")}@${asString(model.model_version, "1.0.0")}`,
-          configuration_hash: asString(latestAnalysis.configuration_sha256),
-          anomaly_score: asNumber(completed.anomaly_score),
-          threshold: asNumber(completed.threshold),
-          verdict: asString(completed.automated_classification, "indeterminate") as NonNullable<InspectionCase["analysis"]>["verdict"],
-          mask: rawMask
-            ? {
-                id: `mask-${analysisId}`,
-                filename: `${analysisId}.mask.png`,
-                sha256: asString(rawMask.sha256),
-                media_type: asString(rawMask.media_type, "image/png"),
-                width: asNumber(rawMask.width_px),
-                height: asNumber(rawMask.height_px),
-                role: "mask",
-                url: `${API_ROOT}/analyses/${encodeURIComponent(analysisId)}/mask`,
-              }
-            : undefined,
-          mask_url: analysisId ? `${API_ROOT}/analyses/${encodeURIComponent(analysisId)}/mask` : undefined,
-          feature_mappings: Array.isArray(completed.feature_findings)
-            ? completed.feature_findings.filter(isObject).map((finding) => ({
-                feature_id: asString(finding.feature_id, "unmapped"),
-                label: asString(finding.feature_id, "unmapped"),
-                anomaly_score: asNumber(finding.anomaly_score),
-              }))
-            : [],
-          created_at: asString(latestAnalysis.produced_at),
-        }
-      : null,
-    disposition: latestDisposition
-      ? {
-          decision: asString(latestDisposition.decision, "needs_review") as NonNullable<InspectionCase["disposition"]>["decision"],
-          reviewer: asString(reviewer.display_name || reviewer.reviewer_id, "Local Reviewer"),
-          note: asString(latestDisposition.rationale),
-          created_at: asString(latestDisposition.recorded_at),
-        }
-      : null,
+    created_at: asString(document.created_at), updated_at: asString(document.updated_at),
+    reference_image: images.find((image) => image.role === "reference") ?? null,
+    inspection_images: images.filter((image) => image.role === "inspection"),
+    analyses, dispositions, analysis,
+    disposition: dispositions.filter((item) => item.analysis_id === analysis?.analysis_id).at(-1) ?? null,
     limitations: Array.isArray(document.limitations)
-      ? document.limitations.filter((item): item is string => typeof item === "string")
-      : [],
+      ? document.limitations.filter((item): item is string => typeof item === "string") : [],
   };
 }
 
 export class ApiError extends Error {
   readonly status: number;
+  readonly code?: string;
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, code?: string) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -201,7 +191,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     } catch {
       payload = null;
     }
-    throw new ApiError(errorMessage(payload, fallback), response.status);
+    const envelope = isObject(payload) && isObject(payload.error) ? payload.error : {};
+    throw new ApiError(errorMessage(payload, fallback), response.status, asString(envelope.code));
   }
 
   if (response.status === 204) return undefined as T;
@@ -1346,10 +1337,10 @@ export const api = {
     }).then(() => fetchCase(caseId));
   },
 
-  async analyze(caseId: string, caseRevision: number) {
+  async analyze(caseId: string, caseRevision: number, imageId?: string) {
     await request<unknown>(`/cases/${encodeURIComponent(caseId)}/analyze`, {
       method: "POST",
-      body: "{}",
+      body: JSON.stringify(imageId ? { image_id: imageId } : {}),
       headers: revisionHeaders(caseRevision),
     });
     return fetchCase(caseId);
@@ -1383,17 +1374,41 @@ export const api = {
       headers: revisionHeaders(caseRevision),
     }),
 
-  async verifyEvidence(downloadUrl: string) {
-    const response = await fetch(downloadUrl, { headers: { Accept: "application/zip" } });
+  async downloadEvidence(downloadUrl: string): Promise<Blob> {
+    const base = new URL(API_ROOT, window.location.href);
+    const url = new URL(downloadUrl, base);
+    const prefix = `${base.pathname.replace(/\/$/, "")}/exports/`;
+    if (url.origin !== base.origin || !url.pathname.startsWith(prefix)
+        || !/^[A-Za-z0-9_-]+\.zip$/.test(url.pathname.slice(prefix.length))
+        || url.search || url.hash) {
+      throw new ApiError("Unsafe evidence download URL", 400);
+    }
+    const response = await fetch(url, { headers: { Accept: "application/zip" }, redirect: "error" });
     if (!response.ok) throw new ApiError(`Evidence download failed: ${response.status}`, response.status);
+    const blob = await response.blob();
+    if (!blob.size || blob.size > 64 * 1024 * 1024) throw new ApiError("Evidence ZIP must be between 1 byte and 64 MiB", 400);
+    return blob;
+  },
+
+  async verifyEvidenceFile(file: File, expected?: { partId: string; revision: string }): Promise<VerificationResult> {
+    if (!file.size || file.size > 64 * 1024 * 1024) throw new ApiError("Evidence ZIP must be between 1 byte and 64 MiB", 400);
     const body = new FormData();
-    body.append(
-      "file",
-      new File([await response.blob()], "evidence-bundle.zip", { type: "application/zip" }),
-    );
-    return request<VerificationResult>("/evidence/verify", {
-      method: "POST",
-      body,
-    });
+    body.append("file", file);
+    if (expected) {
+      body.append("expected_part_id", expected.partId);
+      body.append("expected_cad_revision", expected.revision);
+    }
+    const result = await request<VerificationResult>("/evidence/verify", { method: "POST", body });
+    const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+    const actualHash = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+    if (!isObject(result) || result.valid !== true || result.bundle_sha256 !== actualHash
+        || !Number.isSafeInteger(result.artifact_count) || result.artifact_count < 1
+        || !Number.isSafeInteger(result.case_revision) || result.case_revision < 1
+        || !isObject(result.part_identity) || !asString(result.part_identity.part_id)
+        || !asString(result.part_identity.cad_revision) || !asString(result.case_id)
+        || !asString(result.bundle_id) || !/^[a-f0-9]{64}$/.test(asString(result.payload_sha256))) {
+      throw new ApiError("Bundle verification failed closed", 400);
+    }
+    return result;
   },
 };
