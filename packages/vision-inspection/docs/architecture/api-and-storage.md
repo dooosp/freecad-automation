@@ -13,12 +13,28 @@ The resource-oriented surface is:
 | --- | --- |
 | `POST /api/v1/cases` | Create a case with part/CAD and analysis configuration identity. |
 | `GET /api/v1/cases/{case_id}` | Return the current schema-valid case projection. |
+| `GET /api/v1/parts/{part_id}/revisions/{cad_revision}/cases` | List matching inspection case IDs, case revisions and update times, newest first. |
+| `GET /api/v1/parts/{part_id}/revisions/{cad_revision}/cases/{case_id}` | Read the case with its images and decisions from one snapshot. A different part or CAD revision returns 404. |
 | `POST /api/v1/cases/{case_id}/images` | Stream, validate, and ingest one reference or inspection image. |
 | `POST /api/v1/cases/{case_id}/analyses` | Analyze one inspection image against the selected reference. |
 | `POST /api/v1/cases/{case_id}/dispositions` | Record an immutable human decision for one completed analysis. |
 | `POST /api/v1/cases/{case_id}/exports` | Build, self-verify, then publish an evidence bundle. |
 | `POST /api/v1/bundles/verify` | Verify an exported bundle without importing case state. |
 | `POST /api/v1/freecad-exports/import` | Copy and validate an inert read-only export manifest and artifacts. |
+
+### Open inspection history from a CAD job
+
+On the CAD local API, request `GET /jobs/{id}/vision-context`. For a completed
+job, the service reads its registered input configuration, verifies the stored
+SHA-256 and returns `part_identity`, `config_sha256` and `vision_api_path`.
+Use that relative path on the Vision API to list cases. Append the selected
+case ID to the same path to read its images and decisions. The list groups
+cases by the declared part and design revision. Binding a specific render to
+an inspection is a separate import operation.
+
+The part comes from `config.name` and the revision from `config.product.revision`.
+A missing or ambiguous input, changed bytes, or an incomplete identity produces
+HTTP 409. Reading the context and history leaves both stores untouched.
 
 The server allocates IDs and internal storage paths. A client-supplied filename
 is display metadata only; it MUST be a basename and MUST NOT select a destination.

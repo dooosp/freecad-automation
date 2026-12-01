@@ -883,6 +883,25 @@ const jobResponseSchema = {
   },
 };
 
+const jobVisionContextSchema = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['api_version', 'ok', 'job_id', 'config_sha256', 'part_identity', 'vision_api_path'],
+  properties: {
+    api_version: { const: LOCAL_API_VERSION },
+    ok: { const: true },
+    job_id: { type: 'string', minLength: 1 },
+    config_sha256: { type: 'string', pattern: '^[a-f0-9]{64}$' },
+    part_identity: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['part_id', 'cad_revision'],
+      properties: { part_id: { type: 'string', minLength: 1 }, cad_revision: { type: 'string', minLength: 1 } },
+    },
+    vision_api_path: routePathSchema,
+  },
+};
+
 const jobsResponseSchema = {
   $id: 'fcad.jobsResponse',
   type: 'object',
@@ -1247,6 +1266,7 @@ const responseValidators = {
   studio_import_bootstrap: ajv.compile(studioImportBootstrapResponseSchema),
   studio_drawing_preview: ajv.compile(studioDrawingPreviewResponseSchema),
   job: ajv.compile(jobResponseSchema),
+  job_vision_context: ajv.compile(jobVisionContextSchema),
   jobs: ajv.compile(jobsResponseSchema),
   artifacts: ajv.compile(artifactsResponseSchema),
   canonical_packages: ajv.compile(canonicalPackagesResponseSchema),

@@ -125,6 +125,8 @@ class CaseRegistry:
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 );
+                CREATE INDEX IF NOT EXISTS cases_by_design_revision
+                    ON cases(part_id, cad_revision, updated_at DESC, id);
                 CREATE TABLE IF NOT EXISTS images (
                     id TEXT PRIMARY KEY,
                     case_id TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE,
@@ -238,9 +240,28 @@ class CaseRegistry:
             rows = connection.execute("SELECT id FROM cases ORDER BY created_at, id").fetchall()
         return [self.get_case_detail(cast(str, row["id"])) for row in rows]
 
-    def get_case_detail(self, case_id: str) -> dict[str, Any]:
+    def list_cases_for_revision(self, part_id: str, cad_revision: str) -> list[dict[str, Any]]:
         with closing(self._connect()) as connection:
+            rows = connection.execute(
+                """SELECT id AS case_id, part_id, cad_revision, case_revision, updated_at
+                   FROM cases WHERE part_id = ? AND cad_revision = ?
+                   ORDER BY updated_at DESC, id""",
+                (part_id, cad_revision),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def get_case_detail(
+        self, case_id: str, *, expected_design: tuple[str, str] | None = None
+    ) -> dict[str, Any]:
+        with closing(self._connect()) as connection:
+            # Read the identity, images and decisions from the same SQLite snapshot.
+            connection.execute("BEGIN")
             case_row = self._case_row(connection, case_id)
+            if expected_design is not None and expected_design != (
+                case_row["part_id"],
+                case_row["cad_revision"],
+            ):
+                raise NotFoundError("Case was not found")
             image_rows = connection.execute(
                 "SELECT * FROM images WHERE case_id = ? ORDER BY ingested_at, id", (case_id,)
             ).fetchall()

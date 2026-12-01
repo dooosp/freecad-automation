@@ -7,6 +7,7 @@ from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, File, Form, Header, Query, Request, UploadFile
+from fastapi import Path as PathParameter
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
@@ -22,7 +23,9 @@ from manufacturing_vision_studio.demo import seed_demo
 from manufacturing_vision_studio.errors import MVSError, UnsafeInputError
 from manufacturing_vision_studio.evidence import EvidenceService
 from manufacturing_vision_studio.images import ImageIngestor
-from manufacturing_vision_studio.registry import LIMITATION, CaseRegistry
+from manufacturing_vision_studio.registry import IDENTIFIER_PATTERN, LIMITATION, CaseRegistry
+
+DesignIdentifier = Annotated[str, PathParameter(pattern=IDENTIFIER_PATTERN.pattern)]
 
 
 class StrictModel(BaseModel):
@@ -164,6 +167,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/v1/cases", include_in_schema=False)
     def list_cases() -> dict[str, Any]:
         return {"items": registry.list_cases()}
+
+    @app.get("/api/v1/parts/{part_id}/revisions/{cad_revision}/cases")
+    def revision_history(
+        part_id: DesignIdentifier, cad_revision: DesignIdentifier
+    ) -> dict[str, Any]:
+        return {"items": registry.list_cases_for_revision(part_id, cad_revision)}
+
+    @app.get("/api/v1/parts/{part_id}/revisions/{cad_revision}/cases/{case_id}")
+    def revision_case(
+        part_id: DesignIdentifier, cad_revision: DesignIdentifier, case_id: DesignIdentifier
+    ) -> dict[str, Any]:
+        return registry.get_case_detail(case_id, expected_design=(part_id, cad_revision))
 
     @app.post("/api/cases", status_code=201)
     @app.post("/api/v1/cases", status_code=201, include_in_schema=False)
