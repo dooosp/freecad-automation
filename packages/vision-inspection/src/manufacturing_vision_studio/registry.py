@@ -10,7 +10,7 @@ import shutil
 import sqlite3
 import sys
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -19,6 +19,15 @@ from typing import Any, Literal, cast
 from PIL import Image
 from PIL import __version__ as pillow_version
 
+from manufacturing_vision_studio.cad_binding import (
+    MANIFEST,
+    PAYLOAD_NAMES,
+    CadFeatureBinding,
+    build_cad_reference,
+    bundle_cad_payloads,
+    synthetic_inspections,
+    validate_cad_binding,
+)
 from manufacturing_vision_studio.canonical import canonical_json_bytes, sha256_bytes
 from manufacturing_vision_studio.config import Settings
 from manufacturing_vision_studio.errors import (
@@ -34,11 +43,13 @@ from manufacturing_vision_studio.images import (
 )
 from manufacturing_vision_studio.model import (
     DEFAULT_FEATURE_REGIONS,
+    CadDifferenceModel,
     DeterministicDifferenceModel,
     InspectionResult,
 )
 
 SCHEMA_VERSION = "1.0.0"
+CLASSIFICATION_THRESHOLD = 0.0025
 LIMITATION = "Synthetic demo baseline only; not validated for production inspection."
 IDENTIFIER_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 DECISIONS = {"accept", "reject", "needs_review", "model_error"}
@@ -180,6 +191,20 @@ class CaseRegistry:
                     recorded_at TEXT NOT NULL,
                     UNIQUE(analysis_id, disposition_revision)
                 );
+                CREATE TABLE IF NOT EXISTS cad_bindings (
+                    case_id TEXT PRIMARY KEY REFERENCES cases(id) ON DELETE CASCADE,
+                    manifest_sha256 TEXT NOT NULL,
+                    payload_index BLOB NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS cad_requests (
+                    request_id TEXT PRIMARY KEY,
+                    job_id TEXT NOT NULL,
+                    source_manifest_sha256 TEXT NOT NULL,
+                    config_sha256 TEXT NOT NULL,
+                    manifest_sha256 TEXT NOT NULL,
+                    case_id TEXT UNIQUE NOT NULL REFERENCES cases(id) ON DELETE CASCADE
+                );
+                CREATE INDEX IF NOT EXISTS cad_requests_by_job ON cad_requests(job_id);
                 CREATE TABLE IF NOT EXISTS imported_evaluation_snapshots (
                     case_id TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE,
                     case_revision INTEGER NOT NULL,
@@ -189,6 +214,18 @@ class CaseRegistry:
                 );
                 """
             )
+            if "cad_bound" not in {
+                row["name"] for row in connection.execute("PRAGMA table_info(cases)")
+            }:
+                connection.execute(
+                    "ALTER TABLE cases ADD COLUMN cad_bound INTEGER NOT NULL DEFAULT 0"
+                )
+            request_columns = {
+                row["name"] for row in connection.execute("PRAGMA table_info(cad_requests)")
+            }
+            for column in ("source_manifest_sha256", "config_sha256"):
+                if column not in request_columns:
+                    connection.execute(f"ALTER TABLE cad_requests ADD COLUMN {column} TEXT")
             image_columns = {
                 cast(str, row["name"])
                 for row in connection.execute("PRAGMA table_info(images)").fetchall()
@@ -262,6 +299,9 @@ class CaseRegistry:
                 case_row["cad_revision"],
             ):
                 raise NotFoundError("Case was not found")
+            tracked = connection.execute(
+                "SELECT * FROM cad_requests WHERE case_id = ?", (case_id,)
+            ).fetchone()
             image_rows = connection.execute(
                 "SELECT * FROM images WHERE case_id = ? ORDER BY ingested_at, id", (case_id,)
             ).fetchall()
@@ -274,16 +314,197 @@ class CaseRegistry:
         images = [self._image_document(row, case_row) for row in image_rows]
         analyses = [_decode_canonical_json(row["document_json"]) for row in analysis_rows]
         dispositions = [_decode_canonical_json(row["document_json"]) for row in disposition_rows]
-        return {
-            "case": self._case_document(case_row, image_rows, analysis_rows, disposition_rows),
+        binding = self.get_cad_reference(case_id)[0] if case_row["cad_bound"] else None
+        if tracked is not None and (
+            binding is None
+            or tracked["job_id"] != binding.job_id
+            or tracked["manifest_sha256"] != binding.manifest_sha256
+            or tracked["source_manifest_sha256"] not in {None, binding.source_manifest_sha256}
+            or tracked["config_sha256"] not in {None, binding.config_sha256}
+        ):
+            raise UnsafeInputError("CAD request and case source disagree", code="HASH_MISMATCH")
+        if binding is not None:
+            for document in analyses:
+                if document.get("cad_binding") != binding.analysis_binding():
+                    raise UnsafeInputError(
+                        "Stored CAD analysis binding mismatch", code="HASH_MISMATCH"
+                    )
+        detail = {
+            "case": self._case_document(
+                case_row, image_rows, analysis_rows, disposition_rows, binding
+            ),
             "locale": case_row["locale"],
             "images": images,
             "analyses": analyses,
             "dispositions": dispositions,
         }
 
+        if binding is not None:
+            detail["cad_reference"] = {
+                "job_id": binding.job_id,
+                "config_sha256": binding.config_sha256,
+                **binding.analysis_binding(),
+                "reference_sha256": binding.reference_sha256,
+                "origin": "tracked_job" if tracked else "verified_bundle_copy",
+                "physical_evidence": False,
+            }
+        return detail
+
     def get_case_document(self, case_id: str) -> dict[str, Any]:
         return cast(dict[str, Any], self.get_case_detail(case_id)["case"])
+
+    def create_cad_case(
+        self,
+        source: Mapping[str, str],
+        *,
+        request_id: str,
+        locale: str,
+    ) -> dict[str, Any]:
+        """Atomically store the job binding, reference and two synthetic inspection images."""
+        _validate_identifier(request_id, "request_id")
+        if self.settings.max_images_per_case < 2:
+            raise UnsafeInputError(
+                "CAD demo requires two inspection images", code="INPUT_TOO_LARGE"
+            )
+        if not re.fullmatch(r"[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})?", locale):
+            raise UnsafeInputError("Locale is malformed", code="SCHEMA_INVALID")
+        binding, payloads = build_cad_reference(source)
+        nominal, scratch = synthetic_inspections(payloads["reference.png"])
+        ingestor = ImageIngestor(self.settings)
+        image_specs = [
+            (ingestor.ingest_bytes(nominal, filename="reference.png"), "reference", None),
+            (
+                ingestor.ingest_bytes(nominal, filename="synthetic-nominal.png"),
+                "inspection",
+                "cad-nominal",
+            ),
+            (
+                ingestor.ingest_bytes(scratch, filename="synthetic-scratch.png"),
+                "inspection",
+                "cad-scratch",
+            ),
+        ]
+        with self._transaction() as connection:
+            previous = connection.execute(
+                "SELECT * FROM cad_requests WHERE request_id = ?", (request_id,)
+            ).fetchone()
+            if previous is not None:
+                if (
+                    previous["job_id"] != binding.job_id
+                    or previous["manifest_sha256"] != binding.manifest_sha256
+                ):
+                    raise ConflictError(
+                        "Inspection request ID already selects a different CAD source"
+                    )
+                case_id = previous["case_id"]
+            else:
+                changed = connection.execute(
+                    "SELECT 1 FROM cad_requests WHERE job_id = ? AND manifest_sha256 <> ?",
+                    (binding.job_id, binding.manifest_sha256),
+                ).fetchone()
+                if changed:
+                    raise ConflictError(
+                        "The completed CAD job has changed since its first transfer"
+                    )
+                case_id = f"case-{uuid.uuid4().hex[:16]}"
+                now = _timestamp()
+                connection.execute(
+                    "INSERT INTO cases(id,part_id,cad_revision,case_revision,locale,"
+                    "created_at,updated_at,cad_bound) "
+                    "VALUES (?,?,?,4,?,?,?,1)",
+                    (case_id, binding.part_id, binding.cad_revision, locale, now, now),
+                )
+                created: list[Path] = []
+                try:
+                    self._store_cad_reference(connection, case_id, binding, payloads, created)
+                    for image, role, fixture in image_specs:
+                        self._insert_image(
+                            connection,
+                            case_id,
+                            image,
+                            role=role,
+                            source_kind="synthetic_fixture" if fixture else "freecad_export",
+                            fixture_id=fixture,
+                            freecad_export_id=None if fixture else binding.export_id,
+                            now=now,
+                            created_blobs=created,
+                        )
+                    connection.execute(
+                        "INSERT INTO cad_requests(request_id, job_id, source_manifest_sha256, "
+                        "config_sha256, manifest_sha256, case_id) VALUES (?, ?, ?, ?, ?, ?)",
+                        (
+                            request_id,
+                            binding.job_id,
+                            binding.source_manifest_sha256,
+                            binding.config_sha256,
+                            binding.manifest_sha256,
+                            case_id,
+                        ),
+                    )
+                except Exception:
+                    self._remove_created_blobs(created)
+                    raise
+        return self.get_case_detail(case_id)
+
+    def get_cad_reference(self, case_id: str) -> tuple[CadFeatureBinding | None, dict[str, bytes]]:
+        with closing(self._connect()) as connection:
+            case = self._case_row(connection, case_id)
+            row = connection.execute(
+                "SELECT * FROM cad_bindings WHERE case_id = ?", (case_id,)
+            ).fetchone()
+            reference = connection.execute(
+                "SELECT * FROM images WHERE case_id = ? AND role = 'reference'", (case_id,)
+            ).fetchone()
+        is_cad = reference is not None and reference["source_kind"] == "freecad_export"
+        if row is None:
+            if case["cad_bound"]:
+                raise UnsafeInputError("CAD binding is missing", code="EVIDENCE_INCOMPLETE")
+            return None, {}
+        if not is_cad or not case["cad_bound"]:
+            raise UnsafeInputError("CAD binding reference is missing", code="EVIDENCE_INCOMPLETE")
+        index = _decode_canonical_json(row["payload_index"])
+        if set(index) != set(PAYLOAD_NAMES):
+            raise UnsafeInputError(
+                "CAD binding payload index is incomplete", code="EVIDENCE_INCOMPLETE"
+            )
+        payloads = {
+            name: self._read_blob(entry["path"], entry["sha256"]) for name, entry in index.items()
+        }
+        binding = validate_cad_binding(
+            payloads[MANIFEST],
+            {k: v for k, v in payloads.items() if k != MANIFEST},
+            expected_source={"manifest_sha256": row["manifest_sha256"]},
+        )
+        if (
+            binding.part_id != case["part_id"]
+            or binding.cad_revision != case["cad_revision"]
+            or binding.reference_sha256 != reference["original_sha256"]
+            or binding.reference_pixel_sha256 != reference["pixel_sha256"]
+            or binding.export_id != reference["freecad_export_id"]
+        ):
+            raise UnsafeInputError(
+                "CAD binding does not match case/reference", code="HASH_MISMATCH"
+            )
+        return binding, payloads
+
+    def _store_cad_reference(
+        self,
+        connection: sqlite3.Connection,
+        case_id: str,
+        binding: CadFeatureBinding,
+        payloads: Mapping[str, bytes],
+        created_blobs: list[Path],
+    ) -> None:
+        index = {}
+        for name in PAYLOAD_NAMES:
+            data = payloads[name]
+            digest = sha256_bytes(data)
+            path = self._store_blob(data, digest, ".cad-" + name, created_paths=created_blobs)
+            index[name] = {"path": path, "sha256": digest}
+        connection.execute(
+            "INSERT INTO cad_bindings(case_id, manifest_sha256, payload_index) VALUES (?, ?, ?)",
+            (case_id, binding.manifest_sha256, canonical_json_bytes(index)),
+        )
 
     def add_reference(
         self,
@@ -351,8 +572,6 @@ class CaseRegistry:
                     code="SCHEMA_INVALID",
                 )
             _validate_identifier(freecad_export_id, "freecad_export_id")
-        image_id = f"img-{uuid.uuid4().hex[:16]}"
-        original_suffix = ".png" if image.source_format == "PNG" else ".jpg"
         now = _timestamp()
         created_blobs: list[Path] = []
         try:
@@ -379,51 +598,18 @@ class CaseRegistry:
                         code="INPUT_TOO_LARGE",
                         details={"limit": self.settings.max_images_per_case},
                     )
-                original_path = self._store_blob(
-                    image.original_bytes,
-                    image.original_sha256,
-                    original_suffix,
-                    created_paths=created_blobs,
-                )
-                canonical_path = self._store_blob(
-                    image.canonical_bytes,
-                    image.canonical_sha256,
-                    ".normalized.png",
-                    created_paths=created_blobs,
+                image_id = self._insert_image(
+                    connection,
+                    case_id,
+                    image,
+                    role=role,
+                    source_kind=source_kind,
+                    fixture_id=fixture_id,
+                    freecad_export_id=freecad_export_id,
+                    now=now,
+                    created_blobs=created_blobs,
                 )
                 next_revision = cast(int, case_row["case_revision"]) + 1
-                connection.execute(
-                    """
-                    INSERT INTO images(
-                        id, case_id, role, filename, source_kind, fixture_id,
-                        freecad_export_id, media_type, source_format, width, height,
-                        original_sha256, canonical_sha256,
-                        pixel_sha256, original_size, canonical_size, original_relpath,
-                        canonical_relpath, ingested_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        image_id,
-                        case_id,
-                        role,
-                        image.filename,
-                        source_kind,
-                        fixture_id,
-                        freecad_export_id,
-                        image.media_type,
-                        image.source_format,
-                        image.width,
-                        image.height,
-                        image.original_sha256,
-                        image.canonical_sha256,
-                        image.pixel_sha256,
-                        len(image.original_bytes),
-                        len(image.canonical_bytes),
-                        original_path,
-                        canonical_path,
-                        now,
-                    ),
-                )
                 self._bump_case(connection, case_id, next_revision, now)
         except sqlite3.IntegrityError as exc:
             self._remove_created_blobs(created_blobs)
@@ -434,6 +620,67 @@ class CaseRegistry:
             self._remove_created_blobs(created_blobs)
             raise
         return self.get_image_document(image_id)
+
+    def _insert_image(
+        self,
+        connection: sqlite3.Connection,
+        case_id: str,
+        image: IngestedImage,
+        *,
+        role: str,
+        source_kind: str,
+        fixture_id: str | None,
+        freecad_export_id: str | None,
+        now: str,
+        created_blobs: list[Path],
+    ) -> str:
+        image_id = f"img-{uuid.uuid4().hex[:16]}"
+        original_suffix = ".png" if image.source_format == "PNG" else ".jpg"
+        original_path = self._store_blob(
+            image.original_bytes,
+            image.original_sha256,
+            original_suffix,
+            created_paths=created_blobs,
+        )
+        canonical_path = self._store_blob(
+            image.canonical_bytes,
+            image.canonical_sha256,
+            ".normalized.png",
+            created_paths=created_blobs,
+        )
+        connection.execute(
+            """
+            INSERT INTO images(
+                id, case_id, role, filename, source_kind, fixture_id,
+                freecad_export_id, media_type, source_format, width, height,
+                original_sha256, canonical_sha256,
+                pixel_sha256, original_size, canonical_size, original_relpath,
+                canonical_relpath, ingested_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                image_id,
+                case_id,
+                role,
+                image.filename,
+                source_kind,
+                fixture_id,
+                freecad_export_id,
+                image.media_type,
+                image.source_format,
+                image.width,
+                image.height,
+                image.original_sha256,
+                image.canonical_sha256,
+                image.pixel_sha256,
+                len(image.original_bytes),
+                len(image.canonical_bytes),
+                original_path,
+                canonical_path,
+                now,
+            ),
+        )
+        return image_id
 
     def get_image_document(self, image_id: str) -> dict[str, Any]:
         with closing(self._connect()) as connection:
@@ -474,11 +721,13 @@ class CaseRegistry:
         image_id: str | None = None,
         expected_case_revision: int,
     ) -> list[dict[str, Any]]:
-        active_model = model or DeterministicDifferenceModel()
+        cad_binding, _ = self.get_cad_reference(case_id)
+        model_type = CadDifferenceModel if cad_binding else DeterministicDifferenceModel
+        active_model = model or model_type()
         if (
             active_model.interface_version != DeterministicDifferenceModel.interface_version
             or active_model.pipeline_id != DeterministicDifferenceModel.pipeline_id
-            or active_model.pipeline_version != DeterministicDifferenceModel.pipeline_version
+            or active_model.pipeline_version != model_type.pipeline_version
         ):
             raise UnsafeInputError(
                 "Pipeline version is not allowed",
@@ -489,8 +738,8 @@ class CaseRegistry:
             or active_model.model_version != DeterministicDifferenceModel.model_version
         ):
             raise UnsafeInputError("Model version is not allowed", code="UNKNOWN_MODEL_VERSION")
-        authoritative_config_hash = DeterministicDifferenceModel().config.config_hash
-        if active_model.config.config_hash != authoritative_config_hash:
+        authoritative_config_hash = model_type().configuration_sha256
+        if active_model.configuration_sha256 != authoritative_config_hash:
             raise UnsafeInputError(
                 "Model configuration does not match the case configuration",
                 code="HASH_MISMATCH",
@@ -524,11 +773,31 @@ class CaseRegistry:
         for inspection_row in inspection_rows:
             existing = self._analysis_for_image(case_id, cast(str, inspection_row["id"]))
             if existing is not None:
+                if cad_binding is not None and (
+                    existing.get("cad_binding") != cad_binding.analysis_binding()
+                    or existing["configuration_sha256"] != active_model.configuration_sha256
+                    or existing["input_binding"]["reference_image_sha256"]
+                    != reference.original_sha256
+                    or existing["input_binding"]["inspection_image_sha256"]
+                    != inspection_row["original_sha256"]
+                ):
+                    raise UnsafeInputError(
+                        "Cached CAD analysis binding mismatch", code="HASH_MISMATCH"
+                    )
                 documents.append(existing)
                 continue
             inspection = self._ingested_from_row(inspection_row)
-            result = active_model.inspect(reference, inspection)
-            repeat_result = active_model.inspect(reference, inspection)
+            regions = (
+                None
+                if cad_binding is None
+                else cad_binding.inspection_regions(
+                    inspection_row["source_kind"],
+                    inspection_row["fixture_id"],
+                    inspection.original_sha256,
+                )
+            )
+            result = active_model.inspect(reference, inspection, feature_regions=regions)
+            repeat_result = active_model.inspect(reference, inspection, feature_regions=regions)
             if (
                 canonical_json_bytes(result.as_record())
                 != canonical_json_bytes(repeat_result.as_record())
@@ -694,7 +963,13 @@ class CaseRegistry:
             ).fetchone()
         return {
             "case_row": dict(case_row),
-            "case_document": self._case_document(case_row, images, analyses, dispositions),
+            "case_document": self._case_document(
+                case_row,
+                images,
+                analyses,
+                dispositions,
+                self.get_cad_reference(case_id)[0] if case_row["cad_bound"] else None,
+            ),
             "images": [dict(row) for row in images],
             "analyses": [dict(row) for row in analyses],
             "dispositions": [dict(row) for row in dispositions],
@@ -744,6 +1019,23 @@ class CaseRegistry:
         evaluation_payload = payloads[evaluation_paths[0]]
         _decode_canonical_json(evaluation_payload)
 
+        cad_binding = None
+        cad_payloads: dict[str, bytes] = {}
+        if "freecad_adapter_binding" in case_document:
+            cad_payloads = bundle_cad_payloads(payloads)
+            cad_binding = validate_cad_binding(
+                cad_payloads[MANIFEST],
+                {k: v for k, v in cad_payloads.items() if k != MANIFEST},
+            )
+            if case_document[
+                "freecad_adapter_binding"
+            ] != cad_binding.case_binding() or case_document["part_identity"] != {
+                "part_id": cad_binding.part_id,
+                "cad_revision": cad_binding.cad_revision,
+            }:
+                raise UnsafeInputError(
+                    "Imported CAD binding identity mismatch", code="HASH_MISMATCH"
+                )
         ingestor = ImageIngestor(self.settings)
         ingested_images: dict[str, IngestedImage] = {}
         for document in image_documents:
@@ -791,13 +1083,29 @@ class CaseRegistry:
                 code="EVIDENCE_INCOMPLETE",
             )
         reference_id = cast(str, reference_documents[0]["image_id"])
-        model = DeterministicDifferenceModel()
+        model = CadDifferenceModel() if cad_binding else DeterministicDifferenceModel()
         results: dict[str, InspectionResult] = {}
         verified_mask_payloads: dict[str, bytes] = {}
         for document in analysis_documents:
             binding = cast(dict[str, Any], document["input_binding"])
             inspection_id = cast(str, binding["inspection_image_id"])
-            result = model.inspect(ingested_images[reference_id], ingested_images[inspection_id])
+            inspection_doc = next(
+                row for row in image_documents if row["image_id"] == inspection_id
+            )
+            regions = (
+                None
+                if cad_binding is None
+                else cad_binding.inspection_regions(
+                    inspection_doc["source"]["kind"],
+                    inspection_doc["source"].get("fixture_id"),
+                    inspection_doc["sha256"],
+                )
+            )
+            result = model.inspect(
+                ingested_images[reference_id],
+                ingested_images[inspection_id],
+                feature_regions=regions,
+            )
             completed = cast(dict[str, Any], document["completed_output"])
             mask = cast(dict[str, Any], completed["mask"])
             mask_payload = payloads[cast(str, mask["relative_path"])]
@@ -813,6 +1121,16 @@ class CaseRegistry:
                 raise UnsafeInputError(
                     "Imported analysis does not reproduce",
                     code="HASH_MISMATCH",
+                )
+            if cad_binding is not None and (
+                document.get("cad_binding") != cad_binding.analysis_binding()
+                or completed["feature_findings"] != _feature_findings(result)
+                or completed["threshold"] != CLASSIFICATION_THRESHOLD
+                or completed["automated_classification"]
+                != ("anomaly" if result.anomaly_score >= CLASSIFICATION_THRESHOLD else "normal")
+            ):
+                raise UnsafeInputError(
+                    "Imported CAD findings do not reproduce", code="HASH_MISMATCH"
                 )
             analysis_id = cast(str, document["analysis_id"])
             results[analysis_id] = result
@@ -840,6 +1158,11 @@ class CaseRegistry:
                         case_document["updated_at"],
                     ),
                 )
+                if cad_binding is not None:
+                    connection.execute("UPDATE cases SET cad_bound = 1 WHERE id = ?", (case_id,))
+                    self._store_cad_reference(
+                        connection, case_id, cad_binding, cad_payloads, created_blobs
+                    )
                 for document in image_documents:
                     image_id = cast(str, document["image_id"])
                     image = ingested_images[image_id]
@@ -1091,7 +1414,7 @@ class CaseRegistry:
         result: InspectionResult,
         produced_at: str,
     ) -> dict[str, Any]:
-        anomaly_threshold = 0.0025
+        anomaly_threshold = CLASSIFICATION_THRESHOLD
         classification = "anomaly" if result.anomaly_score >= anomaly_threshold else "normal"
         normalization_parameters = {
             "method": "none",
@@ -1100,30 +1423,8 @@ class CaseRegistry:
             "target_width_px": reference_row["width"],
             "target_height_px": reference_row["height"],
         }
-        feature_findings: list[dict[str, Any]] = [
-            {
-                "mapping_status": "mapped",
-                "feature_id": score.feature_id,
-                "anomaly_score": score.anomaly_fraction,
-                "mask_fraction": score.anomaly_fraction,
-                "mapping_confidence": 1.0,
-                "mapping_method": "feature_map_overlap",
-            }
-            for score in result.feature_scores
-            if score.anomaly_pixels > 0
-        ]
-        if result.anomaly_pixels > 0 and not feature_findings:
-            feature_findings.append(
-                {
-                    "mapping_status": "unmapped",
-                    "feature_id": None,
-                    "anomaly_score": result.anomaly_score,
-                    "mask_fraction": result.anomaly_score,
-                    "mapping_confidence": 0.0,
-                    "mapping_method": "unmapped",
-                }
-            )
-        return {
+        feature_findings = _feature_findings(result)
+        document: dict[str, Any] = {
             "schema_version": SCHEMA_VERSION,
             "analysis_id": analysis_id,
             "case_id": case_row["id"],
@@ -1183,6 +1484,13 @@ class CaseRegistry:
             "warnings": [],
             "limitations": [LIMITATION],
         }
+        binding = (
+            self.get_cad_reference(cast(str, case_row["id"]))[0] if case_row["cad_bound"] else None
+        )
+        if binding is not None:
+            document["schema_version"] = "1.1.0"
+            document["cad_binding"] = binding.analysis_binding()
+        return document
 
     def _analysis_for_image(self, case_id: str, image_id: str) -> dict[str, Any] | None:
         with closing(self._connect()) as connection:
@@ -1198,6 +1506,7 @@ class CaseRegistry:
         image_rows: list[sqlite3.Row],
         analysis_rows: list[sqlite3.Row],
         disposition_rows: list[sqlite3.Row],
+        binding: CadFeatureBinding | None,
     ) -> dict[str, Any]:
         reference_ids = [row["id"] for row in image_rows if row["role"] == "reference"]
         inspection_ids = [row["id"] for row in image_rows if row["role"] == "inspection"]
@@ -1212,8 +1521,8 @@ class CaseRegistry:
             status = "disposed"
         else:
             status = "analyzed"
-        config = DeterministicDifferenceModel().config
-        return {
+        model = CadDifferenceModel() if binding else DeterministicDifferenceModel()
+        document: dict[str, Any] = {
             "schema_version": SCHEMA_VERSION,
             "case_id": case_row["id"],
             "case_revision": case_row["case_revision"],
@@ -1224,21 +1533,24 @@ class CaseRegistry:
             "analysis_configuration": {
                 "pipeline": {
                     "pipeline_id": "registered-difference",
-                    "pipeline_version": "1.0.0",
+                    "pipeline_version": model.pipeline_version,
                 },
                 "model": {
                     "model_id": DeterministicDifferenceModel.model_name,
                     "model_version": DeterministicDifferenceModel.model_version,
                     "model_artifact_sha256": MODEL_ARTIFACT_SHA256,
                 },
-                "configuration_sha256": config.config_hash,
+                "configuration_sha256": model.configuration_sha256,
                 "normalization_policy": "reject_mismatch",
             },
-            "feature_ids": sorted(DEFAULT_FEATURE_REGIONS),
+            "feature_ids": sorted(binding.regions() if binding else DEFAULT_FEATURE_REGIONS),
             "created_at": case_row["created_at"],
             "updated_at": case_row["updated_at"],
             "limitations": [LIMITATION],
         }
+        if binding is not None:
+            document["freecad_adapter_binding"] = binding.case_binding()
+        return document
 
     def _image_document(self, row: sqlite3.Row, case_row: sqlite3.Row) -> dict[str, Any]:
         source: dict[str, str] = {"kind": cast(str, row["source_kind"])}
@@ -1403,6 +1715,39 @@ class CaseRegistry:
                     "actual_case_revision": actual,
                 },
             )
+
+
+def _feature_findings(result: InspectionResult) -> list[dict[str, Any]]:
+    feature_findings: list[dict[str, Any]] = [
+        {
+            "mapping_status": "mapped",
+            "feature_id": score.feature_id,
+            "anomaly_score": score.anomaly_fraction,
+            "mask_fraction": score.anomaly_fraction,
+            "mapping_confidence": 1.0,
+            "mapping_method": "feature_map_overlap",
+        }
+        for score in result.feature_scores
+        if score.anomaly_pixels > 0
+    ]
+    # The two qualified aperture neighborhoods are disjoint. Uncovered mask pixels stay unmapped.
+    unmapped = result.anomaly_pixels if not feature_findings else 0
+    if result.pipeline_version == CadDifferenceModel.pipeline_version:
+        unmapped = result.anomaly_pixels - sum(
+            score.anomaly_pixels for score in result.feature_scores
+        )
+    if unmapped > 0:
+        feature_findings.append(
+            {
+                "mapping_status": "unmapped",
+                "feature_id": None,
+                "anomaly_score": round(unmapped / result.total_pixels, 8),
+                "mask_fraction": round(unmapped / result.total_pixels, 8),
+                "mapping_confidence": 0.0,
+                "mapping_method": "unmapped",
+            }
+        )
+    return feature_findings
 
 
 def _timestamp() -> str:

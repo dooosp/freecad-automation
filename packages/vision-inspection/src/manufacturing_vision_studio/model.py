@@ -136,6 +136,15 @@ class DeterministicDifferenceModel:
     def __init__(self, config: ModelConfig | None = None) -> None:
         self.config = config or ModelConfig()
 
+    @property
+    def configuration_sha256(self) -> str:
+        return self.config.config_hash
+
+    def _feature_regions(self, supplied: FeatureRegions | None) -> FeatureRegions:
+        regions = DEFAULT_FEATURE_REGIONS if supplied is None else supplied
+        _validate_feature_regions(regions)
+        return regions
+
     def inspect(
         self,
         reference: IngestedImage,
@@ -153,8 +162,7 @@ class DeterministicDifferenceModel:
                 },
             )
 
-        regions = DEFAULT_FEATURE_REGIONS if feature_regions is None else feature_regions
-        _validate_feature_regions(regions)
+        regions = self._feature_regions(feature_regions)
         reference_array = reference.as_array()
         inspection_array = inspection.as_array()
         dx, dy, registration_error = self._register(reference_array, inspection_array)
@@ -187,7 +195,7 @@ class DeterministicDifferenceModel:
             pipeline_version=self.pipeline_version,
             model_name=self.model_name,
             model_version=self.model_version,
-            config_hash=self.config.config_hash,
+            config_hash=self.configuration_sha256,
             reference_sha256=reference.original_sha256,
             inspection_sha256=inspection.original_sha256,
             reference_pixel_sha256=reference.pixel_sha256,
@@ -244,6 +252,31 @@ class DeterministicDifferenceModel:
         if best is None:  # dimensions are validated, so this is defensive only
             raise UnsafeInputError("Registration could not be computed", code="MODEL_ABSTAINED")
         return best[3], best[2], round(best[0], 8)
+
+
+class CadDifferenceModel(DeterministicDifferenceModel):
+    """CAD v1.1 requires an explicit view mapping; an unregistered upload has no mapped regions."""
+
+    pipeline_version: ClassVar[str] = "1.1.0"
+
+    @property
+    def configuration_sha256(self) -> str:
+        from manufacturing_vision_studio.cad_binding import PROFILE_SHA256
+
+        return canonical_json_hash(
+            {
+                "model_config": self.config.config_hash,
+                "profile": PROFILE_SHA256,
+                "pipeline": self.pipeline_version,
+            }
+        )
+
+    def _feature_regions(self, supplied: FeatureRegions | None) -> FeatureRegions:
+        if supplied is None:
+            raise UnsafeInputError("CAD view mapping is required", code="SCHEMA_INVALID")
+        if supplied:
+            _validate_feature_regions(supplied)
+        return supplied
 
 
 def _align_to_reference(

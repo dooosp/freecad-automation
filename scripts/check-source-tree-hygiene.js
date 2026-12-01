@@ -54,11 +54,15 @@ const CURATED_SOURCE_CONTROL_FILES = new Set([
   'configs/examples/manufacturing/hinge_block_robot_inspection_task_plan.json',
   'packages/vision-inspection/docs/releases/v0.1.0/evidence-bundle.zip',
   'packages/vision-inspection/docs/screenshots/e2e-verified-evidence.png',
+  'packages/vision-inspection/docs/screenshots/e1-full-calibration-hold-ko.png',
+  'packages/vision-inspection/docs/screenshots/e1-mini-error-explorer.png',
+  'packages/vision-inspection/docs/screenshots/e1-mini-hold-overview.png',
   'packages/vision-inspection/docs/screenshots/evidence-verified-ko.png',
   'packages/vision-inspection/docs/screenshots/workbench-en.png',
   'packages/vision-inspection/fixtures/adversarial/corrupt-mask.png',
   'packages/vision-inspection/fixtures/adversarial/fake-signature.png',
   'packages/vision-inspection/fixtures/adversarial/truncated.png',
+  'packages/vision-inspection/src/manufacturing_vision_studio/cad_fixture/reference.png',
 ]);
 
 function toRepoPath(path) {

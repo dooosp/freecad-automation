@@ -70,7 +70,7 @@ function assertExpectedBinding(expectedBinding, actualBinding) {
   }
 }
 
-async function readProofArtifactSnapshot(filePath, allowedRoot) {
+export async function readProofArtifactSnapshot(filePath, allowedRoot, { maxBytes } = {}) {
   const absoluteFilePath = resolve(filePath);
   const absoluteAllowedRoot = resolve(allowedRoot);
   let rootPath;
@@ -101,6 +101,9 @@ async function readProofArtifactSnapshot(filePath, allowedRoot) {
       'Registered artifact proof path must be a regular file and may not be a symbolic link.'
     );
   }
+  if (maxBytes !== undefined && initial.size > BigInt(maxBytes)) {
+    throw proofError('artifact_proof_too_large', 'Tracked artifact exceeds the snapshot limit.');
+  }
   if (initial.nlink !== 1n) {
     throw proofError(
       'artifact_proof_hardlink_rejected',
@@ -116,7 +119,7 @@ async function readProofArtifactSnapshot(filePath, allowedRoot) {
 
   let handle;
   try {
-    handle = await open(absoluteFilePath, constants.O_RDONLY | constants.O_NOFOLLOW);
+    handle = await open(absoluteFilePath, constants.O_RDONLY | constants.O_NOFOLLOW | (constants.O_NONBLOCK || 0));
     const opened = await handle.stat({ bigint: true });
     if (!opened.isFile() || !sameFileIdentity(initial, opened)) {
       throw proofError(
@@ -124,7 +127,19 @@ async function readProofArtifactSnapshot(filePath, allowedRoot) {
         'Registered artifact changed between proof path validation and read.'
       );
     }
-    const bytes = await handle.readFile();
+    let bytes;
+    if (maxBytes === undefined) {
+      bytes = await handle.readFile();
+    } else {
+      // Keep the allocation bounded even if another process grows the open file.
+      bytes = Buffer.alloc(Number(opened.size));
+      let offset = 0;
+      while (offset < bytes.length) {
+        const { bytesRead } = await handle.read(bytes, offset, bytes.length - offset, offset);
+        if (!bytesRead) throw proofError('artifact_proof_file_replaced', 'Tracked artifact size changed.');
+        offset += bytesRead;
+      }
+    }
     const afterRead = await handle.stat({ bigint: true });
     const [finalPathInfo, finalResolvedPath, finalRootPath] = await Promise.all([
       lstat(absoluteFilePath, { bigint: true }),

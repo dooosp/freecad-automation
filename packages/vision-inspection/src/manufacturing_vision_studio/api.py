@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import hmac
+import os
 import stat
 from pathlib import Path
 from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
+from uuid import UUID
 
 from fastapi import FastAPI, File, Form, Header, Query, Request, UploadFile
 from fastapi import Path as PathParameter
@@ -65,6 +68,19 @@ class CaseCreate(StrictModel):
         return self.cad_revision or self.revision or ""
 
 
+class StudioCadRequest(StrictModel):
+    request_id: UUID
+    locale: Literal["en", "ko"] = "en"
+    job_id: str = Field(pattern=IDENTIFIER_PATTERN.pattern)
+    part_id: str = Field(pattern=IDENTIFIER_PATTERN.pattern)
+    cad_revision: str = Field(pattern=IDENTIFIER_PATTERN.pattern)
+    source_manifest_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    config_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    config_filename: Literal["config.json", "config.toml"]
+    source_manifest_base64: str = Field(min_length=1, max_length=349528)
+    config_base64: str = Field(min_length=1, max_length=349528)
+
+
 class AnalyzeRequest(StrictModel):
     image_id: str | None = Field(default=None, min_length=1, max_length=128)
 
@@ -94,6 +110,7 @@ class FreeCADImportRequest(StrictModel):
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     active_settings = settings or Settings.from_env()
+    bridge_token = os.environ.get("MVS_STUDIO_BRIDGE_TOKEN")
     registry = CaseRegistry(active_settings)
     ingestor = ImageIngestor(active_settings)
     evidence = EvidenceService(registry, active_settings)
@@ -234,6 +251,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             declared_media_type="image/png",
         )
         return Response(data, media_type="image/png", headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/internal/cad-cases", status_code=201, include_in_schema=False)
+    def create_studio_case(
+        body: StudioCadRequest,
+        token: Annotated[str | None, Header(alias="X-Studio-Bridge-Token")] = None,
+    ) -> dict[str, Any]:
+        if (
+            not bridge_token
+            or not token
+            or not hmac.compare_digest(token.encode(), bridge_token.encode())
+        ):
+            raise NotFoundError("CAD handoff is unavailable")
+        return registry.create_cad_case(
+            body.model_dump(exclude={"request_id", "locale"}),
+            request_id=str(body.request_id),
+            locale=body.locale,
+        )
 
     @app.get("/api/cases")
     @app.get("/api/v1/cases", include_in_schema=False)
