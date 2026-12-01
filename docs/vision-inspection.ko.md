@@ -16,6 +16,8 @@ npm run serve
 - 지원되는 상단 뷰는 검증된 브래킷 형상과 대응하는 STEP 기준 투영 및 두 구멍의 좌표를 사용한다. 합성 정상·긁힘 이미지를 살펴보고 검토자가 판정과 사유를 기록한 뒤 ZIP을 내려받아 다시 검증한다. 다른 형상에서도 선언된 부품·개정으로 이력을 조회할 수 있다. 형상 대응이 확인된 뷰에만 CAD 부위 좌표를 적용한다.
 - 검사 모듈만 개발할 때는 `make -C packages/vision-inspection demo`로 독립 실행할 수 있다. [검사 패키지](../packages/vision-inspection/README.md)
 
+이 통합의 실제 FreeCAD 실행은 macOS에서 검증했다. CAD 기준 파일의 출처를 확인하는 기능은 심볼릭 링크를 따르지 않고 파일을 여는 OS 기능을 사용한다. Windows에서는 이 기능과 과거 E1 연구 재현을 WSL의 Linux 파일시스템에서 실행한다.
+
 ## 기존 사례와 평가 결과
 
 새 Studio의 기본 저장 위치는 `packages/vision-inspection/data/`다. 다른 로컬 저장소를 사용하려면 Studio를 시작하기 전에 `MVS_DATA_DIR`를 그 디렉터리의 절대경로로 지정한다. SQLite, 원본 이미지와 ZIP은 로컬 데이터로 관리한다. 다른 컴퓨터로 옮길 때는 코드와 함께 데이터 복사본도 가져온다. [레지스트리 이전과 검증](../packages/vision-inspection/docs/local-registry-migration.md)
