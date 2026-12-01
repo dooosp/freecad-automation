@@ -5,6 +5,20 @@ import { join, resolve } from 'node:path';
 export const VISION_PACKAGE_ROOT = resolve(import.meta.dirname, '../../packages/vision-inspection');
 const SETUP_ERROR = 'Vision API unavailable. Run uv sync --project packages/vision-inspection --locked and reconnect.';
 
+export function createVisionPortReader() {
+  let line = '';
+  return (chunk) => {
+    if (line.length + chunk.length > 8) throw new Error(SETUP_ERROR);
+    line += chunk.toString('latin1');
+    // Python stdout uses CRLF on Windows. A trailing CR can arrive before its LF.
+    if (!/^[0-9]*\r?\n?$/.test(line)) throw new Error(SETUP_ERROR);
+    if (!line.endsWith('\n')) return null;
+    const port = Number(line.trimEnd());
+    if (port < 1 || port > 65535) throw new Error(SETUP_ERROR);
+    return port;
+  };
+}
+
 export function createStudioVisionService({
   packageRoot = VISION_PACKAGE_ROOT,
   dataDir = process.env.MVS_DATA_DIR || join(packageRoot, 'data'),
@@ -24,7 +38,7 @@ export function createStudioVisionService({
     child.stdin.on('error', () => {});
     const closed = new Promise((done) => child.once('close', done));
     const ready = new Promise((done, reject) => {
-      let line = '';
+      const receivePort = createVisionPortReader();
       function fail() {
         clearTimeout(timer);
         reject(new Error(SETUP_ERROR));
@@ -33,18 +47,19 @@ export function createStudioVisionService({
       child.once('error', fail);
       child.once('close', fail);
       function readPort(chunk) {
-        line += chunk.toString('ascii');
-        if (line.length > 8 || !/^[0-9]*\n?$/.test(line)) {
+        let port;
+        try {
+          port = receivePort(chunk);
+        } catch {
           child.kill();
           fail();
-        } else if (line.endsWith('\n')) {
-          clearTimeout(timer);
-          const port = Number(line.trim());
-          if (port < 1 || port > 65535) { child.kill(); fail(); return; }
-          child.stdout.off('data', readPort);
-          child.stdout.resume();
-          done({ port, token });
+          return;
         }
+        if (port === null) return;
+        clearTimeout(timer);
+        child.stdout.off('data', readPort);
+        child.stdout.resume();
+        done({ port, token });
       }
       child.stdout.on('data', readPort);
     });

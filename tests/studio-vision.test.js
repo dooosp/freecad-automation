@@ -11,6 +11,7 @@ import { pathToFileURL } from 'node:url';
 import { parse } from 'smol-toml';
 import { buildArtifactManifest } from '../lib/artifact-manifest.js';
 import { createLocalApiServer } from '../src/server/local-api-server.js';
+import { createVisionPortReader } from '../src/server/studio-vision-service.js';
 import { buildEvidenceReadinessAudit } from '../src/services/evidence-readiness-audit/evidence-readiness-audit-service.js';
 
 const root = resolve(import.meta.dirname, '..');
@@ -104,6 +105,18 @@ after(async () => {
   if (oldDataEnv === undefined) delete process.env.MVS_DATA_DIR;
   else process.env.MVS_DATA_DIR = oldDataEnv;
   if (folder) await rm(folder, { recursive: true, force: true });
+});
+
+test('Vision worker discovery accepts LF and split CRLF and rejects malformed port lines', () => {
+  for (const chunks of [['1\n'], ['49', '152\n'], ['65535\r\n'], ['655', '35', '\r', '\n']]) {
+    const receive = createVisionPortReader();
+    for (const chunk of chunks.slice(0, -1)) assert.equal(receive(Buffer.from(chunk)), null);
+    assert.equal(receive(Buffer.from(chunks.at(-1))), Number(chunks.join('').trimEnd()));
+  }
+  for (const invalid of ['0\n', '65536\r\n', '\r\n', ' 80\n', '80\r1\n', '80\n1', '00000001\n',
+    Buffer.from([0xb1, 0x0a])]) {
+    assert.throws(() => createVisionPortReader()(Buffer.from(invalid)));
+  }
 });
 
 test('Vision forwards the bounded public API behind Studio access checks', async () => {
