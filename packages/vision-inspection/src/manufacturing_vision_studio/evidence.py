@@ -22,7 +22,11 @@ from manufacturing_vision_studio.cad_binding import (
     bundle_cad_payloads,
     validate_cad_binding,
 )
-from manufacturing_vision_studio.canonical import canonical_json_bytes, sha256_bytes
+from manufacturing_vision_studio.canonical import (
+    canonical_json_bytes,
+    canonical_json_hash,
+    sha256_bytes,
+)
 from manufacturing_vision_studio.config import Settings
 from manufacturing_vision_studio.errors import (
     ConflictError,
@@ -30,6 +34,7 @@ from manufacturing_vision_studio.errors import (
     IdentityMismatchError,
 )
 from manufacturing_vision_studio.images import ImageIngestor, resolve_canonical_image_bytes
+from manufacturing_vision_studio.legacy_evidence import published_image_hashes
 from manufacturing_vision_studio.model import CadDifferenceModel
 from manufacturing_vision_studio.registry import (
     CLASSIFICATION_THRESHOLD,
@@ -49,13 +54,6 @@ KNOWN_MODEL = {
     "model_id": "registered-absolute-difference",
     "model_version": "1.0.0",
     "model_artifact_sha256": MODEL_ARTIFACT_SHA256,
-}
-
-# The immutable v0.1.0 payload used Pillow/zlib-produced PNG bytes as its
-# canonical image representation. Compatibility is deliberately limited to
-# this already verified artifact inventory; all new payloads use canonical_png.
-_LEGACY_SOURCE_PNG_PAYLOAD_SHA256S = {
-    "35606fde93bf07e3e9814fb0ce1b0f87e19ec66e16345bde61502b4145061cd7",
 }
 
 _ROLE_SCHEMAS = {
@@ -253,9 +251,7 @@ class EvidenceService:
         self.registry.restore_verified_evidence(
             manifest,
             payloads,
-            allow_legacy_source_png=(
-                manifest["payload_sha256"] in _LEGACY_SOURCE_PNG_PAYLOAD_SHA256S
-            ),
+            allow_legacy_source_png=bool(published_image_hashes(manifest)),
         )
         return self.verify_bundle(archive_bytes)
 
@@ -673,7 +669,7 @@ class EvidenceService:
         manifest: dict[str, Any],
         payloads: dict[str, bytes],
     ) -> None:
-        allow_legacy_source_png = manifest["payload_sha256"] in _LEGACY_SOURCE_PNG_PAYLOAD_SHA256S
+        historical_images = published_image_hashes(manifest)
         inventory = {
             cast(str, entry["path"]): entry
             for entry in cast(list[dict[str, Any]], manifest["artifacts"])
@@ -727,7 +723,8 @@ class EvidenceService:
             canonical_bytes = resolve_canonical_image_bytes(
                 decoded,
                 expected_canonical_sha256=cast(str, document["canonical_image_sha256"]),
-                allow_legacy_source_png=allow_legacy_source_png,
+                allow_legacy_source_png=bool(historical_images)
+                and canonical_json_hash(document) in historical_images,
             )
             if (
                 canonical_bytes is None

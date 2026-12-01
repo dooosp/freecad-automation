@@ -28,7 +28,11 @@ from manufacturing_vision_studio.cad_binding import (
     synthetic_inspections,
     validate_cad_binding,
 )
-from manufacturing_vision_studio.canonical import canonical_json_bytes, sha256_bytes
+from manufacturing_vision_studio.canonical import (
+    canonical_json_bytes,
+    canonical_json_hash,
+    sha256_bytes,
+)
 from manufacturing_vision_studio.config import Settings
 from manufacturing_vision_studio.errors import (
     ConflictError,
@@ -40,6 +44,10 @@ from manufacturing_vision_studio.images import (
     ImageIngestor,
     IngestedImage,
     resolve_canonical_image_bytes,
+)
+from manufacturing_vision_studio.legacy_evidence import (
+    preserve_ingest_decoder,
+    published_image_hashes,
 )
 from manufacturing_vision_studio.model import (
     DEFAULT_FEATURE_REGIONS,
@@ -994,6 +1002,9 @@ class CaseRegistry:
     ) -> dict[str, Any]:
         """Atomically restore documents and bytes already verified by EvidenceService."""
 
+        historical_images = (
+            published_image_hashes(manifest) if allow_legacy_source_png else frozenset()
+        )
         role_paths: dict[str, list[str]] = {}
         for entry in cast(list[dict[str, Any]], manifest["artifacts"]):
             role_paths.setdefault(cast(str, entry["role"]), []).append(cast(str, entry["path"]))
@@ -1053,7 +1064,8 @@ class CaseRegistry:
             canonical_bytes = resolve_canonical_image_bytes(
                 image,
                 expected_canonical_sha256=cast(str, document["canonical_image_sha256"]),
-                allow_legacy_source_png=allow_legacy_source_png,
+                allow_legacy_source_png=bool(historical_images)
+                and canonical_json_hash(document) in historical_images,
             )
             if (
                 image.original_sha256 != document["sha256"]
@@ -1292,7 +1304,7 @@ class CaseRegistry:
                             document["recorded_at"],
                         ),
                     )
-                if allow_legacy_source_png:
+                if historical_images:
                     connection.execute(
                         """
                         INSERT INTO imported_evaluation_snapshots(
@@ -1561,7 +1573,7 @@ class CaseRegistry:
         else:
             source["original_filename"] = cast(str, row["filename"])
         suffix = "png" if row["source_format"] == "PNG" else "jpg"
-        return {
+        document: dict[str, Any] = {
             "schema_version": SCHEMA_VERSION,
             "image_id": row["id"],
             "case_id": row["case_id"],
@@ -1587,6 +1599,7 @@ class CaseRegistry:
             "ingested_at": row["ingested_at"],
             "source": source,
         }
+        return preserve_ingest_decoder(document)
 
     def _ingested_from_row(self, row: sqlite3.Row) -> IngestedImage:
         original = self._read_blob(

@@ -35,6 +35,7 @@ dev = [
 mvs-api = "manufacturing_vision_studio.cli:serve"
 mvs-demo = "manufacturing_vision_studio.cli:demo"
 mvs-evidence = "manufacturing_vision_studio.cli:evidence"
+mvs-migrate-data = "manufacturing_vision_studio.migrate_data:main"
 mvs-freecad = "manufacturing_vision_studio.cli:freecad"
 mvs-mvtec = "manufacturing_vision_studio.cli:mvtec"
 mvs-e1 = "manufacturing_vision_studio.cli:e1"
