@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ApiError, api } from "./api";
 import { getCopy } from "./copy";
 import { AppHeader } from "./components/AppHeader";
@@ -12,8 +12,10 @@ import {
   type EvaluationLoadState,
 } from "./components/EvaluationWorkspace";
 import { InspectionWorkspace } from "./components/InspectionWorkspace";
+import { completeCreate, pendingCreateId, rememberedCase, routeId, selectStudioCase, studioReturnHref, type StudioSession } from "./studio";
 import type {
   AppSurface,
+  CaseSummary,
   Decision,
   E1EvaluationSnapshot,
   EvaluationProfile,
@@ -27,11 +29,13 @@ function caseIdentity(item: InspectionCase): string {
   return item.id || item.case_id || "";
 }
 
-export function App() {
-  const [locale, setLocale] = useState<Locale>("en");
+export function App({ studio }: { studio?: StudioSession }) {
+  const design = studio?.design;
+  const [locale, setLocale] = useState<Locale>(studio?.initialLocale ?? "en");
   const [activeSurface, setActiveSurface] = useState<AppSurface>("inspection");
-  const [cases, setCases] = useState<InspectionCase[]>([]);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [cases, setCases] = useState<CaseSummary[]>([]);
+  const [selectedCase, setSelectedCase] = useState<InspectionCase | null>(null);
+  const selectedId = selectedCase?.id ?? null;
   const [operation, setOperation] = useState<Operation>("loading");
   const [connected, setConnected] = useState(false);
   const [selectedImageId, setSelectedImageId] = useState<string | null>(null);
@@ -46,13 +50,9 @@ export function App() {
   const [evaluationState, setEvaluationState] = useState<EvaluationLoadState>("idle");
   const [evaluationError, setEvaluationError] = useState<string | null>(null);
   const started = useRef(false);
+  const working = useRef(false);
   const evaluationRequestId = useRef(0);
   const copy = getCopy(locale);
-
-  const selectedCase = useMemo(
-    () => cases.find((item) => caseIdentity(item) === selectedId) ?? cases[0] ?? null,
-    [cases, selectedId],
-  );
 
   const imageId = selectedCase?.inspection_images.find((item) => item.id === selectedImageId)?.id
     ?? selectedCase?.analysis?.inspection_image_id ?? selectedCase?.inspection_images[0]?.id;
@@ -68,12 +68,20 @@ export function App() {
   const conflict = Boolean(selectedCase && conflictCaseId === caseIdentity(selectedCase));
   const ko = locale === "ko";
 
-  function selectCase(id: string) {
-    setSelectedId(id);
+  function showCase(item: InspectionCase, replaceLocation = false) {
+    replaceCase(item);
+    if (studio) selectStudioCase(item.id, design ?? null, replaceLocation);
     setSelectedImageId(null);
     setSelectedAnalysisId(null);
     setError(null);
     setNotice(null);
+  }
+
+  async function selectCase(id: string) {
+    if (working.current) return;
+    setSelectedCase(null);
+    const item = await perform("loading", () => api.getCase(id, design));
+    if (item) showCase(item);
   }
 
   function selectImage(id: string) {
@@ -93,18 +101,22 @@ export function App() {
 
   async function reconnect() {
     await perform("loading", async () => {
-      const [health, existingCases] = await Promise.all([api.health(), api.listCases()]);
+      const [health, existingCases] = await Promise.all([api.health(), design ? api.listDesignCases(design) : api.listCases()]);
       if (health.status !== "ok" && health.status !== "healthy") throw new Error("Local API is not ready");
       setConnected(true);
       setCases(existingCases);
-      setSelectedId((current) => existingCases.some((item) => caseIdentity(item) === current)
-        ? current : existingCases[0] ? caseIdentity(existingCases[0]) : null);
+      const explicit = studio ? routeId("case") : null;
+      const previous = design ? rememberedCase(design) : null;
+      const remembered = existingCases.some((item) => item.id === previous) ? previous : null;
+      const id = explicit ?? selectedId ?? remembered ?? ((!design || existingCases.length === 1) ? existingCases[0]?.id : null);
+      setSelectedCase(null);
+      if (id) showCase(await api.getCase(id, design), true);
     });
   }
 
   async function refreshCase() {
     if (!selectedCase) return;
-    const updated = await perform("loading", () => api.getCase(caseIdentity(selectedCase)));
+    const updated = await perform("loading", () => api.getCase(caseIdentity(selectedCase), design));
     if (updated) {
       replaceCase(updated);
       setConflictCaseId(null);
@@ -115,16 +127,18 @@ export function App() {
   function replaceCase(nextCase: InspectionCase) {
     const id = caseIdentity(nextCase);
     setCases((current) => {
-      const exists = current.some((item) => caseIdentity(item) === id);
+      const exists = current.some((item) => item.id === id);
       return exists
-        ? current.map((item) => (caseIdentity(item) === id ? nextCase : item))
+        ? current.map((item) => (item.id === id ? nextCase : item))
         : [nextCase, ...current];
     });
-    setSelectedId(id);
+    setSelectedCase(nextCase);
     setConnected(true);
   }
 
   async function perform<T>(nextOperation: Exclude<Operation, null>, action: () => Promise<T>): Promise<T | null> {
+    if (working.current) return null;
+    working.current = true;
     setOperation(nextOperation);
     setError(null);
     setNotice(null);
@@ -135,28 +149,40 @@ export function App() {
       if (cause instanceof ApiError && cause.code === "REVISION_MISMATCH" && selectedCase) {
         setConflictCaseId(caseIdentity(selectedCase));
       }
-      if (cause instanceof TypeError) setConnected(false);
+      if (cause instanceof TypeError || (cause instanceof ApiError && cause.status === 503)) setConnected(false);
       return null;
     } finally {
+      working.current = false;
       setOperation(null);
     }
   }
 
   async function createCase(partId: string, revision: string) {
+    if (design) return false;
     const created = await perform("create", () => api.createCase(partId, revision));
-    if (created) { replaceCase(created); selectCase(caseIdentity(created)); }
+    if (created) showCase(created);
     return Boolean(created);
   }
 
   async function createDemo() {
+    if (design) return;
     const demo = await perform("create", api.createDemo);
-    if (demo) { replaceCase(demo); selectCase(caseIdentity(demo)); }
+    if (demo) showCase(demo);
+  }
+
+  async function createLinkedCase() {
+    if (!design?.sourceHash) return;
+    const created = await perform("create", () => api.createStudioCase(design, pendingCreateId(design), locale));
+    if (created) {
+      showCase(created);
+      completeCreate(design);
+    }
   }
 
   async function uploadReference(file: File) {
     if (!selectedCase || conflict) return;
     const updated = await perform("upload", () =>
-      api.uploadReference(caseIdentity(selectedCase), selectedCase.case_revision ?? 1, file),
+      api.uploadReference(caseIdentity(selectedCase), selectedCase.case_revision ?? 1, file, design),
     );
     if (updated) replaceCase(updated);
   }
@@ -164,7 +190,7 @@ export function App() {
   async function uploadInspection(file: File) {
     if (!selectedCase || conflict) return;
     const updated = await perform("upload", () =>
-      api.uploadInspection(caseIdentity(selectedCase), selectedCase.case_revision ?? 1, file),
+      api.uploadInspection(caseIdentity(selectedCase), selectedCase.case_revision ?? 1, file, design),
     );
     if (updated) {
       replaceCase(updated);
@@ -176,7 +202,7 @@ export function App() {
   async function analyze() {
     if (!selectedCase || !imageId || conflict) return;
     const updated = await perform("analyze", () =>
-      api.analyze(caseIdentity(selectedCase), selectedCase.case_revision ?? 1, imageId),
+      api.analyze(caseIdentity(selectedCase), selectedCase.case_revision ?? 1, imageId, design),
     );
     if (updated) {
       replaceCase(updated);
@@ -196,6 +222,7 @@ export function App() {
         decision,
         reviewer,
         note,
+        design,
       ),
     );
     if (updated) replaceCase(updated);
@@ -215,7 +242,7 @@ export function App() {
           || verification.case_revision !== selectedCase.case_revision) {
         throw new Error("Export identity or hash mismatch; bundle was not published for download");
       }
-      const refreshed = await api.getCase(caseIdentity(selectedCase));
+      const refreshed = await api.getCase(caseIdentity(selectedCase), design);
       replaceCase(refreshed);
       return { blob, verification, filename: `${verification.bundle_id}.zip` };
     });
@@ -256,18 +283,25 @@ export function App() {
   }
 
   const busy = operation !== null;
-  const bundlePanel = <BundlePanel locale={locale} busy={busy}
+  const bundlePanel = <BundlePanel key={selectedId ?? "unselected"} locale={locale} busy={busy}
     exported={exportedBundle?.verification.case_id === selectedCase?.id ? exportedBundle : null}
-    onVerify={(file) => perform("verify", () => api.verifyEvidenceFile(file))} />;
+    onVerify={(file) => perform("verify", () => api.verifyEvidenceFile(file, design ? {partId: design.partId, revision: design.revision} : undefined))} />;
 
   return (
     <div className="app-shell">
+      {studio && <nav className="studio-context" aria-label="CAD Studio">
+        <a href={studioReturnHref(design?.jobId ?? null)}>{design
+          ? (ko ? "← 설계 검토로 돌아가기" : "← Return to design review")
+          : (ko ? "← CAD Studio로 돌아가기" : "← Return to CAD Studio")}</a>
+        {design ? <strong>{design.partId} · {design.revision}</strong> :
+          <span>{ko ? "독립 이미지 검사" : "Standalone image inspection"}</span>}
+      </nav>}
       <AppHeader
         locale={locale}
         copy={copy}
         connected={connected}
         activeSurface={activeSurface}
-        onLocaleChange={setLocale}
+        onLocaleChange={(next) => { setLocale(next); studio?.persistLocale(next); }}
         onSurfaceChange={selectSurface}
       />
 
@@ -287,6 +321,9 @@ export function App() {
             onSelect={selectCase}
             onCreate={createCase}
             onCreateDemo={createDemo}
+            design={design}
+            locale={locale}
+            onCreateLinked={createLinkedCase}
           />
 
           <main
@@ -339,6 +376,17 @@ export function App() {
                 </div>
                 <div className="side-column">
                   <EvidencePanel inspectionCase={viewedCase} copy={copy} selectedImageId={imageId} />
+                  {(design || viewedCase.cadReference) && <section className="side-panel" aria-label={ko ? "CAD 기준 출처" : "CAD reference source"}>
+                    <h2>{ko ? "CAD 기준 출처" : "CAD reference source"}</h2>
+                    {viewedCase.cadReference ? <dl className="bundle-details">
+                      <div><dt>{ko ? "출처" : "Origin"}</dt><dd>{viewedCase.cadReference.origin === "tracked_job"
+                        ? (ko ? "추적된 CAD 작업" : "Tracked CAD job")
+                        : (ko ? "검증된 ZIP 복사본" : "Verified ZIP copy")}</dd></div>
+                      <div><dt>{ko ? "원본 CAD 작업" : "Source CAD job"}</dt><dd>{viewedCase.cadReference.jobId}</dd></div>
+                      <div><dt>{ko ? "원본 매니페스트 SHA-256" : "Source manifest SHA-256"}</dt><dd>{viewedCase.cadReference.sourceHash}</dd></div>
+                      <div><dt>{ko ? "부위 좌표 SHA-256" : "Feature map SHA-256"}</dt><dd>{viewedCase.cadReference.featureHash}</dd></div>
+                    </dl> : <p>{ko ? "이 개정에 저장된 독립 검사 건입니다. CAD 작업 출처가 기록되지 않았습니다." : "An independent case for this design revision. No CAD source job was recorded."}</p>}
+                  </section>}
                   <DispositionPanel
                     key={`${viewedCase.id}:${activeAnalysis?.analysis_id ?? imageId}`}
                     current={viewedCase.disposition}
@@ -358,9 +406,9 @@ export function App() {
                 <div className="empty-workspace-mark" aria-hidden="true">◇</div>
                 <h2>{copy.openCase}</h2>
                 <p>{copy.selectCase}</p>
-                <button className="button button-primary" type="button" disabled={busy} onClick={() => void createDemo()}>
+                {!design && <button className="button button-primary" type="button" disabled={busy} onClick={() => void createDemo()}>
                   {copy.loadDemo}
-                </button>
+                </button>}
               </section>
               {bundlePanel}
               </>

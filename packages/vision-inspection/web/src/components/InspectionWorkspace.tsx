@@ -138,7 +138,7 @@ export function InspectionWorkspace({
           <ImageUpload
             label={copy.uploadReference}
             accept="image/png,image/jpeg"
-            disabled={busy}
+            disabled={busy || Boolean(inspectionCase.cadReference)}
             onFile={onUploadReference}
           />
           <ImageUpload

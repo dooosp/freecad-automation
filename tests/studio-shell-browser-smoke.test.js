@@ -2318,8 +2318,8 @@ try {
     expectedHash: '',
   });
   const initialShellShape = await cdp.evaluate(studioSnapshotExpression());
-  assert.equal(initialShellShape.navCount, 7);
-  assert.equal(initialShellShape.coreNavCount, 3);
+  assert.equal(initialShellShape.navCount, 8);
+  assert.equal(initialShellShape.coreNavCount, 4);
   assert.equal(initialShellShape.advancedNavCount, 4);
   assert.equal(initialShellShape.homeChoiceCount, 3);
   assert.equal(initialShellShape.homeChoicePrimaryCount, 3);
@@ -2331,11 +2331,15 @@ try {
     const artifactsLink = document.querySelector('.nav-link[data-route="artifacts"]');
     artifactsLink.focus();
     artifactsLink.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    const inspectionEntry = document.activeElement;
+    inspectionEntry.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
     return {
+      inspectionHref: inspectionEntry.getAttribute('href'),
       focusedRoute: document.activeElement?.dataset?.route || '',
       disclosureOpen: disclosure.open,
     };
   })()`);
+  assert.equal(collapsedNavigationFocus.inspectionHref, '/studio/vision/');
   assert.equal(collapsedNavigationFocus.focusedRoute, 'start');
   assert.equal(collapsedNavigationFocus.disclosureOpen, false);
 
@@ -2832,12 +2836,13 @@ try {
   assert.deepEqual(recommendedExamples.options, [
     ['quality_pass_bracket', 'Two-hole bracket · Start here'],
     ['hinge_block', 'Hinge support block'],
+    ['vision_inspection_bracket', 'Bracket for image inspection'],
   ]);
   assertIncludesAll(recommendedExamples.config, ['quality_pass_bracket.toml']);
   assertIncludesAll(recommendedExamples.outputs, ['3D model', 'CAD', 'drawing', 'PDF']);
   for (const [locale, labels] of [
-    ['ko', ['두 구멍 브래킷 · 처음 시작', '힌지 지지 블록']],
-    ['en', ['Two-hole bracket · Start here', 'Hinge support block']],
+    ['ko', ['두 구멍 브래킷 · 처음 시작', '힌지 지지 블록', '이미지 검사 브래킷']],
+    ['en', ['Two-hole bracket · Start here', 'Hinge support block', 'Bracket for image inspection']],
   ]) {
     await cdp.evaluate(`(() => {
       const select = document.getElementById('studio-locale-select');

@@ -15,6 +15,8 @@ import { registerOperationalRoutes } from './routes/local-api-operational-routes
 import { registerStudioRoutes } from './routes/local-api-studio-routes.js';
 import { createLocalApiAccessMiddleware } from './local-api-access.js';
 import { createArtifactModelPreviewService } from './artifact-model-preview-service.js';
+import { createStudioVisionService } from './studio-vision-service.js';
+import { registerVisionRoutes } from './routes/local-api-vision-routes.js';
 
 const DEFAULT_JSON_BODY_LIMIT = '5mb';
 const IMPORT_BOOTSTRAP_JSON_BODY_LIMIT = '48mb';
@@ -49,6 +51,7 @@ export function createLocalApiServer({
   const studioDrawingService = studioDrawingServiceFactory({ projectRoot });
   const studioBootstrapImportService = bootstrapImportServiceFactory();
   const artifactModelPreviewService = artifactModelPreviewServiceFactory();
+  const visionService = createStudioVisionService();
   const runtimeDiagnosticsService = runtimeDiagnosticsFactory ? null : createRuntimeDiagnosticsService();
   const jobCoordinator = createLocalApiJobCoordinator({
     jobStore,
@@ -57,6 +60,7 @@ export function createLocalApiServer({
   });
 
   app.use(createLocalApiAccessMiddleware(server));
+  registerVisionRoutes(app, { service: visionService, jobStore });
   app.use('/api/studio/import-bootstrap', express.json({ limit: IMPORT_BOOTSTRAP_JSON_BODY_LIMIT }));
   app.use(express.json({ limit: DEFAULT_JSON_BODY_LIMIT }));
   registerLandingRoutes(app, {
@@ -86,6 +90,7 @@ export function createLocalApiServer({
   app.use(createInternalErrorMiddleware());
 
   server.on('close', () => {
+    void visionService.dispose();
     studioModelService.dispose().catch(() => {});
     studioDrawingService.dispose().catch(() => {});
     artifactModelPreviewService.dispose().catch(() => {});
@@ -99,6 +104,7 @@ export function createLocalApiServer({
     executor,
     studioModelService,
     studioDrawingService,
+    visionService,
   };
 }
 

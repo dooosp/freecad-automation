@@ -18,3 +18,18 @@ select:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
 /* Full hashes and analysis IDs must not widen the page's implicit grid column. */
 .app-shell { grid-template-columns: minmax(0, 1fr); }
 .alert > p, .alert > div { min-width: 0; overflow-wrap: anywhere; }
+.studio-context {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .5rem 1.5rem;
+  padding: .75rem clamp(1rem, 3vw, 2.5rem);
+  color: #b9c8d5;
+  background: #121c26;
+  border-bottom: 1px solid #304050;
+  overflow-wrap: anywhere;
+}
+.studio-context a, .studio-entry-status a { color: #9ed7ed; }
+.studio-case-actions p { color: #b9c8d5; font-size: .82rem; line-height: 1.5; }
+.case-meta { flex-wrap: wrap; overflow-wrap: anywhere; }

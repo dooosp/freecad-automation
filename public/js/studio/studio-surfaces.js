@@ -59,6 +59,10 @@ const STUDIO_SURFACES = Object.freeze([
 
 export const STUDIO_SURFACE_ROUTES = Object.freeze(STUDIO_SURFACES.map((surface) => surface.route));
 
+export function visionInspectionHref(jobId = '') {
+  return jobId ? `/studio/vision/?${new URLSearchParams({ job: jobId })}` : '/studio/vision/';
+}
+
 export const STUDIO_JOB_CONTEXT_ROUTES = Object.freeze(
   STUDIO_SURFACES
     .filter((surface) => surface.supportsSelectedJob)

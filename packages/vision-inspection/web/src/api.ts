@@ -1,4 +1,5 @@
 import type {
+  CaseSummary,
   Decision,
   E1EvaluationSnapshot,
   EvaluationConfusionMatrix,
@@ -15,8 +16,13 @@ import type {
   InspectionCase,
   VerificationResult,
 } from "./types";
+import { identifier, inStudio, type StudioDesign } from "./studio";
 
-const API_ROOT = import.meta.env.VITE_API_ROOT ?? "/api";
+const API_ROOT = inStudio ? "/api/vision" : import.meta.env.VITE_API_ROOT ?? "/api";
+
+function publicAsset(url: string) {
+  return inStudio && url.startsWith("/api/") ? `/api/vision${url.slice(4)}` : url;
+}
 
 type JsonObject = Record<string, unknown>;
 
@@ -44,13 +50,13 @@ function normalizeImage(value: unknown): InspectionCase["inspection_images"][num
   const source = isObject(value.source) ? value.source : {};
   return {
     id,
-    filename: asString(value.filename || source.original_filename, `${id}.png`),
+    filename: asString(value.filename || source.original_filename || source.fixture_id || source.freecad_export_id, `${id}.png`),
     sha256: asString(value.sha256),
     media_type: asString(value.media_type, "image/png"),
     width: asNumber(value.width || value.width_px),
     height: asNumber(value.height || value.height_px),
     role,
-    url: asString(value.url, `${API_ROOT}/images/${encodeURIComponent(id)}`),
+    url: typeof value.url === "string" ? publicAsset(value.url) : `${API_ROOT}/images/${encodeURIComponent(id)}`,
   };
 }
 
@@ -117,6 +123,19 @@ function normalizeCase(payload: unknown): InspectionCase {
       }) : [];
   const analysis = analyses.at(-1) ?? null;
   const caseId = asString(document.case_id || document.id);
+  const binding = payload.cad_reference;
+  let cadReference: InspectionCase["cadReference"];
+  if (binding !== undefined) {
+    if (!isObject(binding) || !identifier.test(asString(binding.job_id))
+        || ![binding.source_manifest_sha256, binding.config_sha256, binding.feature_map_sha256].every(
+          (hash) => typeof hash === "string" && /^[a-f0-9]{64}$/.test(hash))
+        || !["tracked_job", "verified_bundle_copy"].includes(asString(binding.origin)) || binding.physical_evidence !== false) {
+      throw new ApiError("Invalid CAD reference provenance.", 409);
+    }
+    cadReference = { jobId: asString(binding.job_id), sourceHash: asString(binding.source_manifest_sha256),
+      configHash: asString(binding.config_sha256), featureHash: asString(binding.feature_map_sha256),
+      origin: binding.origin as "tracked_job" | "verified_bundle_copy" };
+  }
   return {
     id: caseId, case_id: caseId, case_revision: asNumber(document.case_revision, 1),
     part_id: asString(identity.part_id || document.part_id),
@@ -125,7 +144,7 @@ function normalizeCase(payload: unknown): InspectionCase {
     created_at: asString(document.created_at), updated_at: asString(document.updated_at),
     reference_image: images.find((image) => image.role === "reference") ?? null,
     inspection_images: images.filter((image) => image.role === "inspection"),
-    analyses, dispositions, analysis,
+    analyses, dispositions, analysis, cadReference,
     disposition: dispositions.filter((item) => item.analysis_id === analysis?.analysis_id).at(-1) ?? null,
     limitations: Array.isArray(document.limitations)
       ? document.limitations.filter((item): item is string => typeof item === "string") : [],
@@ -173,9 +192,11 @@ function safeServerMessage(value: string, fallback: string): string {
     : fallback;
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${API_ROOT}${path}`, {
+async function request<T>(path: string, init?: RequestInit, root = API_ROOT): Promise<T> {
+  const response = await fetch(`${root}${path}`, {
     ...init,
+    cache: "no-store",
+    redirect: "error",
     headers: {
       Accept: "application/json",
       ...(!(init?.body instanceof FormData) ? { "Content-Type": "application/json" } : {}),
@@ -210,8 +231,26 @@ function unwrapCases(payload: unknown): InspectionCase[] {
   return values.map(normalizeCase);
 }
 
-async function fetchCase(caseId: string): Promise<InspectionCase> {
-  return normalizeCase(await request<unknown>(`/cases/${encodeURIComponent(caseId)}`));
+function revisionCases(design: StudioDesign) {
+  return `/v1/parts/${encodeURIComponent(design.partId)}/revisions/${encodeURIComponent(design.revision)}/cases`;
+}
+
+function checkedCase(payload: unknown, caseId?: string, design?: StudioDesign | null) {
+  const item = normalizeCase(payload);
+  if (!identifier.test(item.id) || (caseId !== undefined && item.id !== caseId)
+      || (design && (item.part_id !== design.partId || item.revision !== design.revision))) {
+    throw new ApiError("Inspection case does not match the selected design.", 409, "DESIGN_MISMATCH");
+  }
+  if (design && item.cadReference?.jobId === design.jobId
+      && (item.cadReference.configHash !== design.configHash || item.cadReference.sourceHash !== design.sourceHash)) {
+    throw new ApiError("Stored inspection provenance does not match this CAD job.", 409, "CAD_SOURCE_CHANGED");
+  }
+  return item;
+}
+
+async function fetchCase(caseId: string, design?: StudioDesign | null): Promise<InspectionCase> {
+  const path = design ? revisionCases(design) : "/cases";
+  return checkedCase(await request<unknown>(`${path}/${encodeURIComponent(caseId)}`), caseId, design);
 }
 
 function malformedEvaluation(field: string): ApiError {
@@ -953,7 +992,7 @@ function normalizeNullableAssetUrl(value: unknown, field: string): string | null
 function normalizeExpectedAssetUrl(value: unknown, expected: string, field: string): string {
   const url = normalizeAssetUrl(value, field);
   if (url !== expected) throw malformedEvaluation(field);
-  return url;
+  return publicAsset(url);
 }
 
 function normalizeExpectedNullableAssetUrl(
@@ -963,7 +1002,7 @@ function normalizeExpectedNullableAssetUrl(
 ): string | null {
   const url = normalizeNullableAssetUrl(value, field);
   if (url !== null && url !== expected) throw malformedEvaluation(field);
-  return url;
+  return url === null ? null : publicAsset(url);
 }
 
 function normalizeGalleryItem(
@@ -1299,6 +1338,56 @@ export const api = {
 
   getCase: fetchCase,
 
+  async getStudioDesign(jobId: string): Promise<StudioDesign> {
+    const path = `/jobs/${encodeURIComponent(jobId)}`;
+    const data = await request<unknown>(`${path}/vision-context`, undefined, "");
+    if (!isObject(data) || data.job_id !== jobId || !isObject(data.part_identity)
+        || !identifier.test(asString(data.part_identity.part_id)) || !identifier.test(asString(data.part_identity.cad_revision))
+        || !/^[a-f0-9]{64}$/.test(asString(data.config_sha256))) {
+      throw new ApiError("The selected job has no verified part and revision.", 409);
+    }
+    const design: StudioDesign = { jobId, partId: asString(data.part_identity.part_id),
+      revision: asString(data.part_identity.cad_revision), configHash: asString(data.config_sha256), sourceHash: null };
+    // Older or unsupported jobs still have revision history without a qualified image fixture.
+    const source = await request<unknown>(`${path}/vision-reference`, undefined, "").catch((error) => {
+      if (error instanceof ApiError && [404, 409, 422].includes(error.status)) return null;
+      throw error;
+    });
+    if (isObject(source) && source.supported === true) {
+      if (source.job_id !== jobId || source.part_id !== design.partId || source.cad_revision !== design.revision
+          || source.config_sha256 !== design.configHash || !/^[a-f0-9]{64}$/.test(asString(source.source_manifest_sha256))) {
+        throw new ApiError("The verified CAD source changed. Reopen the design review.", 409);
+      }
+      design.sourceHash = asString(source.source_manifest_sha256);
+    }
+    return design;
+  },
+
+  async listDesignCases(design: StudioDesign): Promise<CaseSummary[]> {
+    const payload = await request<unknown>(revisionCases(design));
+    if (!isObject(payload) || !Array.isArray(payload.items)) throw new ApiError("Invalid inspection history.", 500);
+    return payload.items.map((item: unknown) => {
+      if (!isObject(item) || !identifier.test(asString(item.case_id)) || item.part_id !== design.partId
+          || item.cad_revision !== design.revision || !Number.isSafeInteger(item.case_revision) || asNumber(item.case_revision) < 1) {
+        throw new ApiError("Inspection history does not match the selected design.", 409);
+      }
+      return { id: asString(item.case_id), part_id: design.partId, revision: design.revision,
+        updated_at: asString(item.updated_at), case_revision: asNumber(item.case_revision) };
+    });
+  },
+
+  async createStudioCase(design: StudioDesign, requestId: string, locale: string) {
+    const payload = await request<unknown>(`/jobs/${encodeURIComponent(design.jobId)}/vision-cases`, {
+      method: "POST", body: JSON.stringify({ request_id: requestId, locale,
+        source_manifest_sha256: design.sourceHash, config_sha256: design.configHash }),
+    }, "");
+    const item = checkedCase(payload, undefined, design);
+    if (item.cadReference?.jobId !== design.jobId || item.cadReference.origin !== "tracked_job") {
+      throw new ApiError("The new inspection did not confirm its CAD job.", 409);
+    }
+    return item;
+  },
+
   async getLatestEvaluation(profile: EvaluationProfile): Promise<E1EvaluationSnapshot | null> {
     return normalizeEvaluation(
       await request<unknown>(`/v1/e1/evaluation/latest?profile=${encodeURIComponent(profile)}`),
@@ -1317,33 +1406,33 @@ export const api = {
     return normalizeCase(await request<unknown>("/demo", { method: "POST", body: "{}" }));
   },
 
-  uploadReference(caseId: string, caseRevision: number, file: File) {
+  uploadReference(caseId: string, caseRevision: number, file: File, design?: StudioDesign | null) {
     const body = new FormData();
     body.append("file", file);
     return request<unknown>(`/cases/${encodeURIComponent(caseId)}/reference`, {
       method: "POST",
       body,
       headers: revisionHeaders(caseRevision),
-    }).then(() => fetchCase(caseId));
+    }).then(() => fetchCase(caseId, design));
   },
 
-  uploadInspection(caseId: string, caseRevision: number, file: File) {
+  uploadInspection(caseId: string, caseRevision: number, file: File, design?: StudioDesign | null) {
     const body = new FormData();
     body.append("file", file);
     return request<unknown>(`/cases/${encodeURIComponent(caseId)}/images`, {
       method: "POST",
       body,
       headers: revisionHeaders(caseRevision),
-    }).then(() => fetchCase(caseId));
+    }).then(() => fetchCase(caseId, design));
   },
 
-  async analyze(caseId: string, caseRevision: number, imageId?: string) {
+  async analyze(caseId: string, caseRevision: number, imageId?: string, design?: StudioDesign | null) {
     await request<unknown>(`/cases/${encodeURIComponent(caseId)}/analyze`, {
       method: "POST",
       body: JSON.stringify(imageId ? { image_id: imageId } : {}),
       headers: revisionHeaders(caseRevision),
     });
-    return fetchCase(caseId);
+    return fetchCase(caseId, design);
   },
 
   disposition: (
@@ -1353,6 +1442,7 @@ export const api = {
     decision: Decision,
     reviewer: string,
     note: string,
+    design?: StudioDesign | null,
   ) =>
     request<unknown>(`/cases/${encodeURIComponent(caseId)}/disposition`, {
       method: "POST",
@@ -1365,7 +1455,7 @@ export const api = {
         rationale: note,
       }),
       headers: revisionHeaders(caseRevision),
-    }).then(() => fetchCase(caseId)),
+    }).then(() => fetchCase(caseId, design)),
 
   exportEvidence: (caseId: string, caseRevision: number) =>
     request<ExportResult>(`/cases/${encodeURIComponent(caseId)}/export`, {
@@ -1376,7 +1466,7 @@ export const api = {
 
   async downloadEvidence(downloadUrl: string): Promise<Blob> {
     const base = new URL(API_ROOT, window.location.href);
-    const url = new URL(downloadUrl, base);
+    const url = new URL(publicAsset(downloadUrl), base);
     const prefix = `${base.pathname.replace(/\/$/, "")}/exports/`;
     if (url.origin !== base.origin || !url.pathname.startsWith(prefix)
         || !/^[A-Za-z0-9_-]+\.zip$/.test(url.pathname.slice(prefix.length))

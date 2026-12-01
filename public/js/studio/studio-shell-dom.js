@@ -6,6 +6,7 @@ import {
   shouldExpandAdvancedNavigation,
 } from './studio-state.js';
 import { workspaceDefinitions } from './workspaces.js';
+import { visionInspectionHref } from './studio-surfaces.js';
 import { RECENT_JOBS_LIMIT } from './studio-shell-store.js';
 import { applyTranslations, t, translateText } from '../i18n/index.js';
 
@@ -246,6 +247,10 @@ export function createStudioShellDomController(app) {
     setBadgeTone(elements.jobBadge, state.jobBadgeTone || 'info');
 
     elements.navLinks.forEach((link) => {
+      if (link.dataset.visionEntry !== undefined) {
+        link.setAttribute('href', visionInspectionHref(state.selectedJobId));
+        return;
+      }
       const linkRoute = link.dataset.route || 'start';
       link.setAttribute('href', serializeStudioLocationState({
         route: linkRoute,

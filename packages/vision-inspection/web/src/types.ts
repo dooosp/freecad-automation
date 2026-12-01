@@ -246,6 +246,10 @@ export interface InspectionCase {
   analysis?: AnalysisResult | null;
   disposition?: HumanDisposition | null;
   limitations?: string[];
+  cadReference?: {
+    jobId: string; sourceHash: string; configHash: string; featureHash: string;
+    origin: "tracked_job" | "verified_bundle_copy";
+  };
 }
 
 export interface ExportResult {
@@ -254,6 +258,9 @@ export interface ExportResult {
   manifest: Record<string, unknown>;
   download_url: string;
 }
+
+export type CaseSummary = Pick<InspectionCase, "id" | "part_id" | "revision" | "updated_at" | "case_revision">
+  & { status?: CaseStatus };
 
 export interface VerificationResult {
   valid: boolean;

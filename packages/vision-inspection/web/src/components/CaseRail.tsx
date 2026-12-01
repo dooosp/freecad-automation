@@ -1,10 +1,14 @@
 import { useState } from "react";
 import type { Copy } from "../copy";
-import type { InspectionCase } from "../types";
+import type { CaseSummary, Locale } from "../types";
+import type { StudioDesign } from "../studio";
 import { StatusPill } from "./StatusPill";
 
 interface CaseRailProps {
-  cases: InspectionCase[];
+  cases: CaseSummary[];
+  design?: StudioDesign | null;
+  locale: Locale;
+  onCreateLinked: () => Promise<void>;
   selectedId: string | null;
   copy: Copy;
   busy: boolean;
@@ -21,10 +25,14 @@ export function CaseRail({
   onSelect,
   onCreate,
   onCreateDemo,
+  design,
+  locale,
+  onCreateLinked,
 }: CaseRailProps) {
   const [showForm, setShowForm] = useState(false);
   const [partId, setPartId] = useState("");
   const [revision, setRevision] = useState("");
+  const ko = locale === "ko";
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -45,7 +53,13 @@ export function CaseRail({
         <span className="case-count" aria-label={`${cases.length} ${copy.casesCount}`}>{cases.length}</span>
       </div>
 
-      <button
+      {design ? <div className="studio-case-actions">
+        <p>{ko ? "같은 부품과 설계 개정의 검사 이력입니다." : "Inspection history for this part and CAD revision."}</p>
+        {design.sourceHash ? <button type="button" className="button button-primary button-full"
+          disabled={busy} onClick={() => void onCreateLinked()}>
+          {ko ? "이 설계에서 검사 건 만들기" : "Create inspection from this design"}
+        </button> : <p>{ko ? "이 작업에는 검증된 기준 렌더가 없습니다." : "This job has no qualified reference render."}</p>}
+      </div> : <button
         className="button button-secondary button-full"
         type="button"
         onClick={() => setShowForm((value) => !value)}
@@ -53,7 +67,7 @@ export function CaseRail({
       >
         <span aria-hidden="true">＋</span>
         {copy.newCase}
-      </button>
+      </button>}
 
       {showForm ? (
         <form className="new-case-form" onSubmit={submit}>
@@ -85,7 +99,7 @@ export function CaseRail({
 
       <div className="case-list">
         {cases.map((item) => {
-          const id = item.id || item.case_id || "";
+          const id = item.id;
           const selected = id === selectedId;
           return (
             <button
@@ -98,12 +112,12 @@ export function CaseRail({
             >
               <span className="case-card-topline">
                 <span className="case-part">{item.part_id}</span>
-                <StatusPill status={item.status} copy={copy} />
+                {item.status ? <StatusPill status={item.status} copy={copy} /> : <span>R{item.case_revision}</span>}
               </span>
               <span className="case-meta">
                 <span>{item.revision}</span>
                 <span aria-hidden="true">·</span>
-                <span>{id.slice(0, 10)}</span>
+                <span>{id}</span>
               </span>
             </button>
           );
@@ -117,7 +131,7 @@ export function CaseRail({
         </div>
       ) : null}
 
-      <button
+      {!design && <button
         className="demo-loader"
         type="button"
         disabled={busy}
@@ -125,7 +139,7 @@ export function CaseRail({
       >
         <span aria-hidden="true">↻</span>
         {copy.loadDemo}
-      </button>
+      </button>}
     </aside>
   );
 }
