@@ -103,6 +103,9 @@ To assess what must be reviewed or reinspected after a design change, use the ad
 
 For the browser path, read the [Studio first-user walkthrough](./docs/studio-first-user-walkthrough.md). It explains canonical package cards, safe artifact preview, release bundle boundaries, and why readiness remains held until genuine `inspection_evidence` exists. For maintainer operation of the CLI/API/Studio Stage 5B chain, read the [Stage 5B operational runbook](./docs/stage-5b-operational-runbook.md). For supplier/lab/QA request wording before the candidate gate, use the [Stage 5B evidence request packet](./docs/stage-5b-evidence-request-packet.md). For future human sign-off metadata before canonical attachment, use the [Stage 5B attachment authorization record](./docs/stage-5b-attachment-authorization-record.md). For CI required-check names, self-hosted smoke boundaries, branch-protection expectations, source hygiene, and release-publication guidance, read the [CI governance note](./docs/ci-governance.md). For maintainer planning around future package generation, read the [canonical package generation workflow](./docs/canonical-package-generation-workflow.md). For DFM and readiness boundaries, read the [DFM and readiness guide](./docs/dfm-readiness-guide.md). For the final non-inspection software milestone summary, read the [final non-inspection software closeout](./docs/final-non-inspection-software-closeout.md). For the final maintainer freeze handoff, read the [final maintainer handoff](./docs/final-maintainer-handoff.md). For the Stage 5B automation summary, read the [Stage 5B automation closeout status](./docs/stage-5b-automation-closeout-status.md). For the release-candidate closeout and gap truth after PR #153, read the [release candidate closeout gap ledger](./docs/release-candidate-closeout-gap-ledger.md). For the Stage 5D feature expansion summary, read the [Stage 5D feature expansion closeout](./docs/stage-5d-feature-expansion-closeout.md). For the Stage 5E quality hardening summary, read the [Stage 5E quality hardening status](./docs/stage-5e-quality-hardening-status.md).
 
+<details>
+<summary>Setup, testing and engineering scope</summary>
+
 ## First-user CLI recipe: inspect a canonical package
 
 Use this recipe when you want to inspect checked-in canonical package artifacts without regenerating anything. The canonical package index is [`docs/examples/README.md`](./docs/examples/README.md); the example below uses `quality-pass-bracket`.
@@ -256,6 +259,11 @@ fcad tolerance configs/generated/cnc_motor_mount_bracket.toml --recommend
 ```
 
 This keeps Codex focused on the existing `config -> create -> draw -> dfm -> tolerance/report` loop without changing the repository runtime model.
+
+</details>
+
+<details>
+<summary>Command reference and examples</summary>
 
 ## Command Surface
 
@@ -941,6 +949,11 @@ Real example configs:
 - [bracket_fem.toml](./configs/examples/bracket_fem.toml): compact FEM-oriented single-part config
 - [ptu_assembly_mates.toml](./configs/examples/ptu_assembly_mates.toml): assembly config for mates/tolerance-style workflows
 
+</details>
+
+<details>
+<summary>Snapshot regression and example runs</summary>
+
 ## Snapshot Regression
 
 Normalized snapshot baselines now live under:
@@ -1030,6 +1043,8 @@ The canonical readiness workflow produces a JSON report and a Markdown summary t
 
 `readiness_report.json` is the canonical C artifact for this flow. Markdown, standard-doc manifests, and release-bundle packaging derive from that JSON contract instead of becoming the primary source of truth. The older `readiness-report <config>` route remains in the CLI as legacy compatibility and should not be used to describe canonical D-backed provenance. `generate-standard-docs` must consume canonical readiness JSON directly and requires the supplied config and readiness lineage to describe the same part/revision before it will render downstream docs.
 
+</details>
+
 ## Portfolio Case Study
 
 For a checked-in example that can be reviewed without running the CLI, see:
@@ -1071,6 +1086,9 @@ Runtime/profile examples:
 - `data/runtime_examples/display_bracket_runtime_mexico.json`
 - `configs/profiles/site_korea_ulsan.toml`
 - `configs/profiles/site_mexico_mty.toml`
+
+<details>
+<summary>Architecture, installation and release checks</summary>
 
 ## Architecture
 
@@ -1288,3 +1306,5 @@ node bin/fcad.js fem configs/examples/bracket_fem.toml
 node bin/fcad.js tolerance configs/examples/ptu_assembly_mates.toml --recommend --csv
 node bin/fcad.js report configs/examples/ks_bracket.toml
 ```
+
+</details>
