@@ -1,6 +1,14 @@
 # FreeCAD Automation
 
-FreeCAD Automation turns FreeCAD configs and existing CAD files into traceable manufacturing review, revision-impact, inspection-planning, and evidence-onboarding artifacts. It is for engineers and reviewers who need a local, auditable path from design input to reviewable outputs without treating generated analysis as physical inspection evidence.
+**What needs to be checked again when a part changes?** Generate a drawing, compare it with the previous revision and give the reviewer a checklist of affected features.
+
+부품 치수에서 3D 모델과 도면을 만들고, 이전 설계와 비교해 재검사 항목을 정리합니다. 실제 검사 결과와 설계에서 계산한 자료는 구분해 관리합니다.
+
+[Bracket case study](./docs/portfolio/quality-pass-bracket-software-demo-case.md) · [설계와 이미지 검토 시연](./docs/vision-inspection.ko.md) · [Technical workflows](./docs/product-workflows.md)
+
+<img src="./docs/portfolio/quality-pass-bracket-example.svg" alt="Archived sample drawing of the Quality Pass Bracket with dimensions and projected views" width="580">
+
+*Archived drawing example, April 2026. This illustrates the layout. Generated analysis and synthetic imagery cannot establish physical inspection results.*
 
 ## Choose a workflow
 
