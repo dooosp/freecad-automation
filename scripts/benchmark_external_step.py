@@ -88,6 +88,8 @@ def _dominant_plane_gap(shape):
     This dimension is only scored for a drawing that identifies this datum pair.
     It is independent of a hole-to-wall DFM-01 measurement.
     """
+    import Part
+
     if len(shape.Solids) != 1:
         return None
     planes = sorted((f for f in shape.Faces if type(f.Surface).__name__ == "Plane"),
@@ -99,9 +101,22 @@ def _dominant_plane_gap(shape):
     if normal.dot(b.normalAt(0, 0)) > -0.999999:
         return None
     thickness = (a.CenterOfMass - b.CenterOfMass).dot(normal)
-    if thickness <= 0 or abs(a.distToShape(b)[0] - thickness) > 1e-4:
+    if thickness <= 0:
         return None
-    return round(thickness, 5)
+    # A tolerant STEP trim can have vertices off the supporting plane. Measure
+    # normal thickness through the interior, not the nearest two edge points.
+    u0, u1, v0, v1 = b.ParameterRange
+    fractions = (0.5, 0.25, 0.75, 0.15, 0.85)
+    for fu in fractions:
+        for fv in fractions:
+            p = b.valueAt(u0 + fu * (u1-u0), v0 + fv * (v1-v0))
+            q = p + normal * thickness
+            if not b.isInside(p, 1e-5, False) or not a.isInside(q, 1e-5, False):
+                continue
+            through_material = Part.makeLine(p, q).common(shape.Solids[0]).Length
+            if abs(through_material - thickness) <= 1e-4:
+                return round(thickness, 5)
+    return None
 
 
 def _run_single_model_worker(filepath, process="machining"):

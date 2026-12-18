@@ -9,6 +9,15 @@ The original A6 inputs, scores and references remain in commit `3dd88b4`. The sa
 - AS1 is scored at assembly level. Hole axes are counted separately in each solid. Component-local bolt patterns are listed separately, not treated as a global assembly pattern. The original assembly limit and warning check are retained.
 - FTC-09 and FTC-11 specify the normal separation of the two largest opposing planar faces. These are sheet/web dimensions, independent of hole-to-wall clearance. The original thickness tolerances apply. A reference without a comparable measurement prevents a match.
 
+### Checks after the first A7 run
+
+The following discrepancies remain in the evaluation. No labels were changed after this run.
+
+- CTC-02 has ten small parallel axes on each X-facing side. Their measured radii about the side bore are approximately 73.886, 83.390 and 88.000 mm. The original two eight-hole labels need drawing review. Relaxing circle-fit tolerances to cover multiple radii would hide that discrepancy.
+- FTC-09 has four ambiguous cylindrical surfaces near cutouts. The count of confirmed axes and the confidence warning are scored separately.
+- MINI filament spur has material over the full 27.5 mm central Z line in the supplied solid. The reference calls for an axial hole. Also, 174 spline faces account for about 4.7% of total surface area. The engine's 15% area guard and a high face count measure different properties. Keep both mismatches visible until the reference is independently adjudicated.
+- On FTC-11 the nearest trimmed edge points were 1.92625 mm apart. The two supporting planes lie at Z = −1.50 and 0.43 mm. The evaluator now verifies the normal span on the interior of both trimmed faces using a solid intersection, without changing the tolerance.
+
 This document registers **17 unique external CAD geometries** (minimum required: 12) used to benchmark `scripts/step_feature_detector.py` and `scripts/brep_dfm.py` via `scripts/benchmark_external_step.py`.
 
 ## Selection Rules & Acquisition Notes

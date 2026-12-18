@@ -215,6 +215,12 @@ class TestMultiAxisLogicPlainPython(unittest.TestCase):
         self.assertEqual(len(patterns), 1)
         self.assertEqual(patterns[0]["count"], 10)
         self.assertAlmostEqual(patterns[0]["pcd"], 90)
+        seats = [dict(h, index=h["index"] + 20, center=h["center"][:2] + [21],
+                      radius=7, diameter=14, height=4) for h in holes]
+        self.assertEqual(len(sfd.detect_bolt_patterns(holes + seats)), 1)
+        # A separate plate on the same axis should keep its own pattern.
+        remote = [dict(h, center=h["center"][:2] + [45]) for h in seats]
+        self.assertEqual(len(sfd.detect_bolt_patterns(holes + remote)), 2)
         # Each hole belongs to a different part in an assembled stack.
         self.assertEqual(sfd.detect_bolt_patterns([dict(h, solid_index=i) for i, h in enumerate(holes)]), [])
 
@@ -292,6 +298,39 @@ class TestMultiAxisLogicPlainPython(unittest.TestCase):
 @unittest.skipUnless(FREECAD_BIN, "FreeCADCmd binary not available")
 class TestMultiAxisFeaturesRuntime(unittest.TestCase):
     """Real FreeCAD B-Rep verification for A3 multi-axis patterns, fillets, chamfers, wall pairs, and invariance."""
+
+    def test_assembly_retains_local_circles_and_separate_coaxial_axes(self):
+        code = f"""
+import json, math, os, sys, tempfile, FreeCAD, Part
+sys.path.insert(0, {str(SCRIPTS)!r})
+import step_feature_detector as sfd
+import step_diff
+
+plate = Part.makeBox(90, 90, 10)
+for i in range(3):
+    a = 2 * math.pi * i / 3
+    pt = FreeCAD.Vector(45 + 20 * math.cos(a), 45 + 20 * math.sin(a), -1)
+    plate = plate.cut(Part.makeCylinder(3, 12, pt))
+other = plate.copy()
+other.translate(FreeCAD.Vector(0, 0, 25))
+with tempfile.TemporaryDirectory() as td:
+    path = os.path.join(td, "stack.step")
+    Part.makeCompound([plate, other]).exportStep(path)
+    shape = Part.read(path)
+    info = sfd.analyze_shape(shape, path)
+    features = info["features"]
+    holes = [c for c in features["cylinders"] if c["is_hole"]]
+    units = step_diff._build_coaxial_feature_units(holes, shape.Faces, "hole_axis")
+    output = [info["body_count"], len(units), features["bolt_circles"],
+              sorted((bc["solid_index"], bc["count"], bc["pcd"]) for bc in features["component_bolt_circles"])]
+    print("__JSON_RESULT__:" + json.dumps(output))
+"""
+        _, output, _ = _run_freecad_python(code)
+        self.assertEqual(output[:3], [2, 6, []])
+        self.assertEqual([c[:2] for c in output[3]], [[0, 3], [1, 3]])
+        for _, _, pcd in output[3]:
+            # The exported centers and the fitted diameter each use 0.001 mm resolution.
+            self.assertAlmostEqual(pcd, 40.0, delta=0.002)
 
     def test_multiaxis_regression_solid_and_rigid_transform_invariance(self):
         code = f"""

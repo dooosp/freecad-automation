@@ -18,6 +18,19 @@ import benchmark_external_step as bench  # noqa: E402
 
 
 class TestBenchmarkExternalStep(unittest.TestCase):
+    def test_count_summary_never_combines_bounds_or_assemblies_with_exact_checks(self):
+        def row(name, status="pass", solids=1):
+            return {
+                "observed": {"valid": True, "geometry": {"solids": solids}},
+                "evaluation": {"criteria": [{"criterion": name, "status": status}]},
+            }
+        summary = bench._hole_counts([
+            row("hole_axes_exact"), row("hole_axes_exact", "fail"), row("hole_axes_min"),
+            row("solid_count"), row("hole_axes_min", solids=2), {"observed": {"valid": False}},
+        ])
+        self.assertEqual(summary, {"exact_checked": 2, "exact_passed": 1,
+                                   "minimum_checked": 1, "minimum_passed": 1, "unverified": 1})
+
     def test_cli_help_matches_documented_options(self):
         proc = subprocess.run(
             [sys.executable, str(SCRIPTS / "benchmark_external_step.py"), "--help"],
@@ -57,6 +70,7 @@ class TestBenchmarkExternalStep(unittest.TestCase):
         self.assertIn(obs["dfm"]["confidence"], ("high", "medium", "low"))
         self.assertIsInstance(obs["dfm"]["unverified_reasons"], list)
         self.assertIsInstance(obs["dfm"]["structural_unverified_geometry"], bool)
+        self.assertGreater(obs["geometry"]["dominant_plane_gap_mm"], 0)
 
     def test_evaluator_keeps_failures_and_separates_verdicts(self):
         expected = {
