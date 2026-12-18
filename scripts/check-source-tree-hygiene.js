@@ -87,7 +87,7 @@ function isExpectedFixture(path) {
 function isAllowedFixtureArtifact(path) {
   const repoPath = toRepoPath(path);
   return (
-    /^tests\/fixtures\/imports\/[^/]+\.(?:step|stp|fcstd)$/i.test(repoPath)
+    /^tests\/fixtures\/imports\/(?:invalid\/)?[^/]+\.(?:step|stp|fcstd)$/i.test(repoPath)
     || /^tests\/fixtures\/sample_part\.(?:step|stp)$/i.test(repoPath)
   );
 }

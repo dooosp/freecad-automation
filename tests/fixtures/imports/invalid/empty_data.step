@@ -1,0 +1,9 @@
+ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('invalid empty DATA STEP fixture'),'2;1');
+FILE_NAME('empty_data.step','2026-12-18T00:00:00',('test'),('test'),'','FreeCAD','');
+FILE_SCHEMA(('CONFIG_CONTROL_DESIGN'));
+ENDSEC;
+DATA;
+ENDSEC;
+END-ISO-10303-21;

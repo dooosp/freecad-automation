@@ -43,9 +43,11 @@ def respond(data):
     sys.exit(0)
 
 
-def respond_error(msg, details=None):
+def respond_error(msg, details=None, code=None):
     """Write error JSON to stdout and exit non-zero while keeping stdout parseable."""
     result = {"success": False, "error": str(msg)}
+    if code:
+        result["code"] = str(code)
     if details:
         result["details"] = details
     print(json.dumps(result, ensure_ascii=False), flush=True)
