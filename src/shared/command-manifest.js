@@ -837,11 +837,15 @@ const RAW_COMMAND_MANIFEST = Object.freeze([
         usage: 'fcad compare-rev <baseline.json> <candidate.json> [--impact-out <revision_impact_report.json>] [--impact-md-out <revision_impact_report.md>] [--baseline-readiness <readiness_report.json>] [--candidate-readiness <readiness_report.json>] [--baseline-config <config.toml|json>] [--candidate-config <config.toml|json>] [--baseline-evidence-envelope <inspection_evidence.json>] [--candidate-evidence-envelope <inspection_evidence.json>] [--baseline-evidence-receipt <attachment_receipt.json>] [--candidate-evidence-receipt <attachment_receipt.json>] [--generated-at <iso8601>]',
         summary: null,
       }),
+      Object.freeze({
+        usage: 'fcad compare-rev --baseline-step <baseline.step> --candidate-step <candidate.step> [--out <step_diff.json>] [--impact-out <revision_impact_report.json>] [--impact-md-out <revision_impact_report.md>] [--inspection-plan-out <inspection_plan.json>] [--checksheet-out <checksheet.csv>] [--generated-at <iso8601>]',
+        summary: 'Compare two 3D STEP models directly via B-Rep geometry and link reinspection candidates while blocking approval without identity/tolerance authority',
+      }),
     ]),
     runtime: Object.freeze({
       classification: 'plain-python-node',
       requiresFreecadRuntime: false,
-      note: null,
+      note: 'Review-pack JSON mode runs in plain Python/Node; --baseline-step/--candidate-step mode runs 3D B-Rep comparison via FreeCAD and keeps inspection approval blocked when part/revision/tolerance authority is absent.',
     }),
     surfaces: Object.freeze({
       jobExecutor: true,

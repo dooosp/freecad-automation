@@ -2,7 +2,7 @@
 
 import { createHash } from 'node:crypto';
 import { basename, resolve, join, dirname, extname, parse, sep } from 'node:path';
-import { existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { writeRetrofitReport } from '../src/cli/retrofit-check.js';
 import { runAnnotateInspectionSvg, runExportInspectionRequirements } from '../src/cli/inspection-bridge.js';
@@ -110,6 +110,7 @@ import { writeMaintainerDecisionJournal } from '../src/services/evidence-readine
 import { materializePr170EvidenceArtifacts } from '../src/services/evidence-readiness-audit/pr170-artifact-materializer.js';
 import { discoverInspectionEvidenceIntake } from '../src/services/inspection-evidence-intake/inspection-evidence-intake-service.js';
 import {
+  buildInspectionPlanFromStepImpact,
   createInspectionPlanFromPaths,
   renderInspectionChecksheet,
   renderInspectionResultTemplate,
@@ -148,6 +149,7 @@ import {
   writeStage5bValidationDiagnosticsFile,
 } from '../src/services/inspection-evidence-intake/stage5b-runtime-validation.js';
 import {
+  buildStepRevisionImpactReport,
   createRevisionImpactReportFromPaths,
   preflightRevisionImpactArtifactTargets,
   writeRevisionImpactArtifacts,
@@ -3321,8 +3323,233 @@ async function cmdReviewContext(rawArgs = []) {
   console.log(`Manifest: ${manifestPath}`);
 }
 
+function isStepArtifactPath(filePath) {
+  if (typeof filePath !== 'string' || !filePath.trim()) return false;
+  const ext = extname(filePath.trim()).toLowerCase();
+  return ext === '.step' || ext === '.stp';
+}
+
+function sha256File(filePath) {
+  return createHash('sha256').update(readFileSync(filePath)).digest('hex');
+}
+
+async function cmdCompareRevStep({
+  baselineStepPath,
+  candidateStepPath,
+  options,
+}) {
+  const jsonOnlyOptionNames = [
+    'baseline-readiness',
+    'candidate-readiness',
+    'baseline-config',
+    'candidate-config',
+    'baseline-evidence-envelope',
+    'candidate-evidence-envelope',
+    'baseline-evidence-receipt',
+    'candidate-evidence-receipt',
+  ];
+  const forbiddenOption = jsonOnlyOptionNames.find((name) => options[name] !== undefined);
+  if (forbiddenOption) {
+    console.error(`Error: compare-rev cannot mix STEP inputs with JSON review option --${forbiddenOption}`);
+    process.exit(1);
+  }
+  if (!isStepArtifactPath(baselineStepPath) || !isStepArtifactPath(candidateStepPath)) {
+    console.error('Error: compare-rev STEP mode cannot mix non-STEP or JSON files; both --baseline-step and --candidate-step must be .step/.stp files');
+    process.exit(1);
+  }
+  if (!existsSync(baselineStepPath)) {
+    console.error(`Error: baseline STEP file not found: ${baselineStepPath}`);
+    process.exit(1);
+  }
+  if (!existsSync(candidateStepPath)) {
+    console.error(`Error: candidate STEP file not found: ${candidateStepPath}`);
+    process.exit(1);
+  }
+  if (!hasFreeCADRuntime()) {
+    console.error('Error [FREECAD_RUNTIME_UNAVAILABLE]: FreeCAD runtime is required for 3D STEP revision comparison.');
+    process.exit(1);
+  }
+
+  const impactRequested = options['impact-out'] !== undefined;
+  if (!impactRequested && options['impact-md-out'] !== undefined) {
+    console.error('Error: --impact-md-out requires --impact-out <revision_impact_report.json>');
+    process.exit(1);
+  }
+
+  const comparisonGeneratedAt = options['generated-at'] !== undefined
+    ? requireOptionValue('--generated-at', options['generated-at'])
+    : nowIso();
+
+  let stepDiff;
+  try {
+    stepDiff = await runWithCliStderr('step_diff.py', {
+      baseline_file: baselineStepPath,
+      candidate_file: candidateStepPath,
+    }, {
+      timeout: 180_000,
+    });
+  } catch (error) {
+    const codePrefix = error?.code ? ` [${error.code}]` : '';
+    console.error(`Error${codePrefix}: ${error.message}`);
+    process.exit(1);
+  }
+
+  const baselineSha = sha256File(baselineStepPath);
+  const candidateSha = sha256File(candidateStepPath);
+
+  const impactReport = buildStepRevisionImpactReport({
+    stepDiff,
+    baselineStepRef: 'step-input/baseline.step',
+    candidateStepRef: 'step-input/candidate.step',
+    baselineStepSha256: baselineSha,
+    candidateStepSha256: candidateSha,
+    generatedAt: comparisonGeneratedAt,
+  });
+
+  const outputPath = normalizeJsonOutputPath(options.out)
+    || artifactPathFor(buildDefaultOutputDir(options['out-dir']), deriveArtifactStem(candidateStepPath, 'step_revision'), '_step_diff.json');
+  const impactOutputPath = impactRequested
+    ? normalizeJsonOutputPath(requireOptionValue('--impact-out', options['impact-out']))
+    : null;
+  const impactMarkdownPath = impactRequested
+    ? (options['impact-md-out'] !== undefined
+        ? resolveMaybe(requireOptionValue('--impact-md-out', options['impact-md-out']))
+        : impactOutputPath.replace(/\.json$/i, '.md'))
+    : null;
+
+  if (impactOutputPath && resolve(outputPath) === resolve(impactOutputPath)) {
+    console.error('Error: --out and --impact-out must use distinct file paths');
+    process.exit(1);
+  }
+
+  let impactArtifacts = null;
+  if (impactRequested) {
+    mkdirSync(dirname(impactOutputPath), { recursive: true });
+    impactArtifacts = await writeRevisionImpactArtifacts({
+      projectRoot: PROJECT_ROOT,
+      report: impactReport,
+      jsonPath: impactOutputPath,
+      markdownPath: impactMarkdownPath,
+      trustedOutputRoots: [dirname(impactOutputPath)],
+    });
+  }
+
+  const inspectionPlan = buildInspectionPlanFromStepImpact({
+    revisionImpact: impactReport,
+    impactPath: 'step-input/step-impact.json',
+    impactSha256: impactArtifacts?.jsonSha256 || null,
+    generatedAt: comparisonGeneratedAt,
+  });
+
+  const planOutputPath = options['inspection-plan-out'] !== undefined
+    ? normalizeJsonOutputPath(requireOptionValue('--inspection-plan-out', options['inspection-plan-out']))
+    : null;
+  const checksheetOutputPath = options['checksheet-out'] !== undefined
+    ? resolveMaybe(requireOptionValue('--checksheet-out', options['checksheet-out']))
+    : null;
+
+  if (planOutputPath) {
+    mkdirSync(dirname(planOutputPath), { recursive: true });
+    writeFileSync(planOutputPath, canonicalizeInspectionPlan(inspectionPlan), 'utf8');
+  }
+  if (checksheetOutputPath) {
+    mkdirSync(dirname(checksheetOutputPath), { recursive: true });
+    writeFileSync(checksheetOutputPath, renderInspectionChecksheet(inspectionPlan), 'utf8');
+  }
+
+  const enrichedStepDiff = {
+    ...stepDiff,
+    generated_at: comparisonGeneratedAt,
+    source_hashes: {
+      baseline_step: baselineSha,
+      candidate_step: candidateSha,
+    },
+    revision_impact_summary: impactReport.summary,
+    inspection_plan_summary: {
+      plan_id: inspectionPlan.plan_id,
+      status: inspectionPlan.status,
+      scope: inspectionPlan.scope,
+      item_count: inspectionPlan.items.length,
+      blocked_item_count: inspectionPlan.authority_summary.blocked_item_count,
+      human_release_required: true,
+    },
+  };
+
+  mkdirSync(dirname(outputPath), { recursive: true });
+  await writeJsonFile(outputPath, enrichedStepDiff);
+
+  const manifestOutputPath = createManifestPath({ primaryOutputPath: outputPath });
+  const manifestArtifacts = [
+    createArtifactEntry('step-diff.json', outputPath, { label: '3D STEP B-Rep diff JSON' }),
+    createArtifactEntry('input.baseline-step', baselineStepPath, { label: 'Baseline STEP model' }),
+    createArtifactEntry('input.candidate-step', candidateStepPath, { label: 'Candidate STEP model' }),
+  ];
+  if (impactArtifacts) {
+    manifestArtifacts.push(
+      createArtifactEntry('revision-impact.report-json', impactArtifacts.jsonPath, { label: 'Revision impact report JSON' }),
+      createArtifactEntry('revision-impact.report-markdown', impactArtifacts.markdownPath, { label: 'Revision impact report Markdown' }),
+    );
+  }
+  if (planOutputPath) {
+    manifestArtifacts.push(createArtifactEntry('inspection-plan.json', planOutputPath, { label: 'Delta inspection plan JSON' }));
+  }
+  if (checksheetOutputPath) {
+    manifestArtifacts.push(createArtifactEntry('inspection-checksheet.csv', checksheetOutputPath, { label: 'Delta inspection checksheet CSV' }));
+  }
+  const manifestPath = await writeCliManifest({
+    command: 'compare-rev',
+    primaryOutputPath: outputPath,
+    manifestPath: manifestOutputPath,
+    artifacts: manifestArtifacts,
+  });
+
+  console.log(`STEP revision diff: ${outputPath}`);
+  console.log(`  Geometry changes: ${stepDiff.geometry_change_count}`);
+  console.log(`  Reinspection required: ${stepDiff.reinspection_required ? 'yes' : 'no'}`);
+  console.log(`  Approval / auto-pass: blocked (${impactReport.summary.decision})`);
+  if (impactArtifacts) {
+    console.log(`Revision impact report: ${impactArtifacts.jsonPath}`);
+    console.log(`Revision impact Markdown: ${impactArtifacts.markdownPath}`);
+  }
+  if (planOutputPath) console.log(`Delta inspection plan: ${planOutputPath}`);
+  if (checksheetOutputPath) console.log(`Delta checksheet CSV: ${checksheetOutputPath}`);
+  console.log(`Manifest: ${manifestPath}`);
+}
+
 async function cmdCompareRev(rawArgs = []) {
   const { positional, options } = parseCliArgs(rawArgs);
+  const hasBaselineStepFlag = Object.hasOwn(options, 'baseline-step');
+  const hasCandidateStepFlag = Object.hasOwn(options, 'candidate-step');
+  const anyStepFlag = hasBaselineStepFlag || hasCandidateStepFlag;
+
+  if (anyStepFlag) {
+    if (positional.length > 0) {
+      console.error('Error: compare-rev cannot mix positional JSON arguments with --baseline-step / --candidate-step');
+      process.exit(1);
+    }
+    if (!hasBaselineStepFlag || !hasCandidateStepFlag) {
+      console.error('Error: compare-rev STEP mode requires both --baseline-step <baseline.step> and --candidate-step <candidate.step>');
+      process.exit(1);
+    }
+    const baselineStepPath = resolveMaybe(requireOptionValue('--baseline-step', options['baseline-step']));
+    const candidateStepPath = resolveMaybe(requireOptionValue('--candidate-step', options['candidate-step']));
+    return cmdCompareRevStep({ baselineStepPath, candidateStepPath, options });
+  }
+
+  const pos0IsStep = isStepArtifactPath(positional[0]);
+  const pos1IsStep = isStepArtifactPath(positional[1]);
+  if (pos0IsStep || pos1IsStep) {
+    if (pos0IsStep !== pos1IsStep || positional.length !== 2) {
+      console.error('Error: compare-rev cannot mix STEP and JSON inputs; pass either two JSON artifacts or --baseline-step <a.step> --candidate-step <b.step>');
+      process.exit(1);
+    }
+    return cmdCompareRevStep({
+      baselineStepPath: resolveMaybe(positional[0]),
+      candidateStepPath: resolveMaybe(positional[1]),
+      options,
+    });
+  }
+
   const baselinePath = resolveMaybe(positional[0]);
   const candidatePath = resolveMaybe(positional[1]);
   const impactOnlyOptionNames = [
@@ -3342,6 +3569,7 @@ async function cmdCompareRev(rawArgs = []) {
   if (!baselinePath || !candidatePath) {
     console.error('Error: compare-rev requires two JSON artifacts');
     console.error('  fcad compare-rev output/rev_a_review_pack.json output/rev_b_review_pack.json');
+    console.error('  fcad compare-rev --baseline-step rev_a.step --candidate-step rev_b.step --out step-diff.json --impact-out step-impact.json');
     process.exit(1);
   }
 
