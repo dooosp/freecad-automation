@@ -168,17 +168,34 @@ class TestDFM05DrillRatio(unittest.TestCase):
     """DFM-05: Drill depth-to-diameter ratio."""
 
     def test_deep_drill_warning(self):
-        """60mm deep, 5mm diameter = 6:1 ratio > machining max 5:1."""
+        """60mm effective depth in 60mm disc, 5mm diameter = 12:1 ratio > machining max 5:1."""
         cfg = _base_config(
             extra_shapes=[
                 {"id": "deep_hole", "type": "cylinder", "radius": 2.5,
-                 "height": 60, "position": [50, 0, -2]},
+                 "height": 64, "position": [50, 0, -2]},
             ],
             extra_ops=[{"op": "cut", "base": "disc", "tool": "deep_hole"}],
         )
+        cfg["shapes"][0]["height"] = 60
         result = run_dfm_check(cfg)
         dfm05 = [c for c in result["checks"] if c["code"] == "DFM-05"]
-        self.assertTrue(len(dfm05) > 0, "Expected DFM-05 warning for deep drill")
+        self.assertEqual(len(dfm05), 1, f"Expected 1 DFM-05 warning for deep drill, got: {dfm05}")
+        self.assertAlmostEqual(dfm05[0]["evidence"]["depth_mm"], 60.0, places=3)
+        self.assertAlmostEqual(dfm05[0]["evidence"]["tool_height_mm"], 64.0, places=3)
+        self.assertAlmostEqual(dfm05[0]["actual_value"], 12.0, places=3)
+
+    def test_overlong_cut_tool_clips_to_disc_thickness(self):
+        """60mm cut tool through a 20mm disc yields 20mm effective depth (4:1 <= 5:1)."""
+        cfg = _base_config(
+            extra_shapes=[
+                {"id": "deep_tool", "type": "cylinder", "radius": 2.5,
+                 "height": 60, "position": [50, 0, -2]},
+            ],
+            extra_ops=[{"op": "cut", "base": "disc", "tool": "deep_tool"}],
+        )
+        result = run_dfm_check(cfg)
+        dfm05 = [c for c in result["checks"] if c["code"] == "DFM-05"]
+        self.assertEqual(len(dfm05), 0, f"Overlong cut tool in 20mm disc must clip to 20mm: {dfm05}")
 
     def test_normal_drill_ok(self):
         """20mm deep, 10mm diameter = 2:1 ratio, well within limits."""
