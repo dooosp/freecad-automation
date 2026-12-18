@@ -33,7 +33,6 @@ from step_feature_detector import (
     _normalize_vec,
     _point_to_line_distance_3d,
     _project_face_axial_range,
-    _sample_valid_face_uv_points,
     _shape_principal_axes_and_extents,
     _vec_add,
     _vec_dot,
@@ -372,6 +371,8 @@ def _build_coaxial_feature_units(cylinders, faces, prefix):
 
         placed = False
         for grp in raw_groups:
+            if grp["solid_index"] != cyl.get("solid_index"):
+                continue
             if _angle_between_unit_vectors_deg(ax, grp["axis"]) > COAXIAL_ANGLE_TOL_DEG:
                 continue
             perp = _point_to_line_distance_3d(anchor, grp["anchor"], grp["axis"])
@@ -381,6 +382,7 @@ def _build_coaxial_feature_units(cylinders, faces, prefix):
                 break
         if not placed:
             raw_groups.append({
+                "solid_index": cyl.get("solid_index"),
                 "axis": ax,
                 "anchor": anchor,
                 "segments": [seg_rec],
@@ -499,29 +501,15 @@ def _extract_non_hole_face_signatures(shape, faces, excluded_fids, FreeCAD, Part
         sname = type(face.Surface).__name__
         area = float(getattr(face, "Area", 0.0))
         if sname == "Plane":
-            normal = None
-            pt = None
-            samples = _sample_valid_face_uv_points(face, Part, FreeCAD, max_points=3)
-            for p_s, u_s, v_s in samples:
-                try:
-                    n = _normalize_vec(_vec_tuple(face.normalAt(u_s, v_s)))
-                    if n is not None:
-                        normal = n
-                        pt = p_s
-                        break
-                except Exception:
-                    continue
-            if normal is None:
-                try:
-                    n = _normalize_vec(_vec_tuple(face.Surface.Axis))
-                    if getattr(face, "Orientation", "Forward") == "Reversed" and n is not None:
-                        n = _vec_scale(n, -1.0)
-                    normal = n
-                    pt = _vec_tuple(face.CenterOfMass)
-                except Exception:
-                    continue
-            if normal is None or pt is None:
-                continue
+            # A plane has a constant oriented normal, including on a trimmed
+            # face whose centroid lies inside a cutout. Fill round inner wires
+            # so a classified drill/boss alone does not cause a second event.
+            normal = _normalize_vec(_vec_tuple(face.normalAt(0.0, 0.0)))
+            pt = _vec_tuple(face.CenterOfMass)
+            outer = face.OuterWire
+            for wire in face.Wires:
+                if not wire.isSame(outer) and all(isinstance(e.Curve, Part.Circle) for e in wire.Edges):
+                    area += Part.Face(wire).Area
             # Normalize -0.0 to 0.0 for stable keys
             nx = 0.0 if abs(normal[0]) < 1e-4 else round(normal[0], 3)
             ny = 0.0 if abs(normal[1]) < 1e-4 else round(normal[1], 3)
@@ -973,7 +961,6 @@ def _compare_feature_units(base_units, cand_units, feature_kind, part_scale, unm
             "coaxial_segments": [_public_segment(s) for s in uc["segments"]],
         })
 
-    moved_unit_pairs = set()
     for bi, cj in matches:
         ub = base_units[bi]
         uc = cand_units[cj]
@@ -983,9 +970,31 @@ def _compare_feature_units(base_units, cand_units, feature_kind, part_scale, unm
             ub["anchor"], ub["axis"], uc["anchor"], uc["axis"]
         )
 
-        # Single position change event per coaxial axis unit (never double-counted per coaxial step)
-        if center_delta > POSITION_CHANGE_TOL_MM or angle_deg > AXIS_ANGLE_CHANGE_TOL_DEG:
-            moved_unit_pairs.add((bi, cj))
+        # A stationary axis can still switch the opening of a blind hole.
+        # A depth-only change leaves one endpoint fixed. Compare the signed
+        # ranges of matched steps, independent of the STEP surface axis sign.
+        seg_matches, seg_unm_b, seg_unm_c = _match_segments_within_unit(ub["segments"], uc["segments"])
+        axial_moves = []
+        if angle_deg <= AXIS_ANGLE_CHANGE_TOL_DEG:
+            for ib, ic in seg_matches:
+                before, after = ub["segments"][ib], uc["segments"][ic]
+                t0, t1 = after["_t_min"], after["_t_max"]
+                if _vec_dot(ub["axis"], uc["axis"]) < 0:
+                    t0, t1 = -t1, -t0
+                d0, d1 = t0 - before["_t_min"], t1 - before["_t_max"]
+                if d0 * d1 > 0 and min(abs(d0), abs(d1)) > POSITION_CHANGE_TOL_MM:
+                    axial_moves.append({
+                        "before_range_mm": before["axial_range_mm"],
+                        "after_range_mm": [round(t0, 4), round(t1, 4)],
+                        "delta_mm": round((d0 + d1) / 2, 4),
+                    })
+
+        # Keep a single event per axis, even if multiple coaxial steps moved.
+        if axial_moves or center_delta > POSITION_CHANGE_TOL_MM or angle_deg > AXIS_ANGLE_CHANGE_TOL_DEG:
+            displacement = lateral_vec
+            if axial_moves:
+                shift = max(axial_moves, key=lambda m: abs(m["delta_mm"]))["delta_mm"]
+                displacement = _vec_add(lateral_vec, _vec_scale(ub["axis"], shift))
             events.append({
                 "event_type": f"{feature_kind}_position_changed",
                 "feature_id": ub["id"],
@@ -995,13 +1004,13 @@ def _compare_feature_units(base_units, cand_units, feature_kind, part_scale, unm
                 "after_center": [round(x, 4) for x in uc["center"]],
                 "before_axis_anchor": [round(x, 4) for x in ub["anchor"]],
                 "after_axis_anchor": [round(x, 4) for x in uc["anchor"]],
-                "displacement_vector_mm": [round(x, 4) for x in lateral_vec],
-                "center_delta_mm": round(center_delta, 4),
+                "displacement_vector_mm": [round(x, 4) for x in displacement],
+                "center_delta_mm": round(_vec_norm(displacement), 4),
+                "lateral_delta_mm": round(center_delta, 4),
+                "axial_moves": axial_moves,
                 "axis_angle_delta_deg": round(angle_deg, 4),
                 "coaxial_segments": [_public_segment(s) for s in uc["segments"]],
             })
-
-        seg_matches, seg_unm_b, seg_unm_c = _match_segments_within_unit(ub["segments"], uc["segments"])
 
         for s_bi in seg_unm_b:
             sb = ub["segments"][s_bi]
@@ -1247,7 +1256,7 @@ def _compare_bolt_patterns(base_bps, cand_bps, part_scale):
     return events
 
 
-def _detect_unclassified_residual(base_snap, cand_snap, explained_vol_delta):
+def _detect_unclassified_residual(base_snap, cand_snap, explained_vol_delta, cylinder_changes):
     """Detect residual geometry changes unexplained by classified hole/boss/pattern events."""
     actual_vol_delta = cand_snap["_volume"] - base_snap["_volume"]
     residual_vol = actual_vol_delta - explained_vol_delta
@@ -1280,6 +1289,21 @@ def _detect_unclassified_residual(base_snap, cand_snap, explained_vol_delta):
             f"Non-hole planar faces changed ({len(removed_planes)} removed, {len(added_planes)} added)."
         )
 
+    # A depth swap can preserve volume, supporting planes and even total
+    # area. Compare material on each plane in addition to the set of planes.
+    changed_planes = [
+        {"normal": list(k[1:4]), "offset_mm": k[4],
+         "before_mm2": round(base_snap["_non_hole_plane_keys"][k], 4),
+         "after_mm2": round(cand_snap["_non_hole_plane_keys"][k], 4)}
+        for k in sorted(base_planes & cand_planes)
+        if abs(cand_snap["_non_hole_plane_keys"][k] - base_snap["_non_hole_plane_keys"][k]) > 0.01
+    ]
+    if changed_planes:
+        reasons.append(f"Non-circular trimmed area changed on {len(changed_planes)} plane(s).")
+    area_delta = cand_snap["_area"] - base_snap["_area"]
+    if not cylinder_changes and abs(area_delta) > 0.01:
+        reasons.append(f"Unexplained surface area delta {area_delta:+.4f} mm^2.")
+
     base_other = base_snap["_non_hole_other_sigs"]
     cand_other = cand_snap["_non_hole_other_sigs"]
     if base_other != cand_other:
@@ -1305,6 +1329,9 @@ def _detect_unclassified_residual(base_snap, cand_snap, explained_vol_delta):
         "actual_volume_delta_mm3": round(actual_vol_delta, 4),
         "explained_cylinder_volume_delta_mm3": round(explained_vol_delta, 4),
         "residual_volume_delta_mm3": round(residual_vol, 4),
+        "surface_area_delta_mm2": round(area_delta, 4),
+        "changed_plane_area_count": len(changed_planes),
+        "plane_area_changes": changed_planes,
         "non_hole_planes_removed": len(removed_planes),
         "non_hole_planes_added": len(added_planes),
         "reasons": reasons,
@@ -1356,11 +1383,9 @@ def _build_reinspection_outputs(events, center_distance_changes):
         fid = ev.get("feature_id", f"geom:event_{idx}")
         cid = f"reinsp:{etype}:{idx}"
 
-        if etype == "hole_position_changed":
-            desc = (
-                f"Verify shifted hole axis {fid} "
-                f"(3D lateral shift {ev['center_delta_mm']} mm, {len(ev.get('coaxial_segments', []))} coaxial segment(s))."
-            )
+        if etype in ("hole_position_changed", "boss_position_changed"):
+            movement = "axial placement and opening side" if ev.get("axial_moves") else "lateral position"
+            desc = f"Verify {movement} of {fid} (3D shift {ev['center_delta_mm']} mm)."
             before_v = ev["before_center"]
             after_v = ev["after_center"]
             delta_v = ev["center_delta_mm"]
@@ -1528,7 +1553,9 @@ def compare_step_files(baseline_path, candidate_path):
     )
 
     explained_vol_delta = hole_vol_delta + boss_vol_delta
-    residual_event = _detect_unclassified_residual(base_snap, cand_snap, explained_vol_delta)
+    residual_event = _detect_unclassified_residual(
+        base_snap, cand_snap, explained_vol_delta, bool(hole_events or boss_events)
+    )
 
     events = []
     events.extend(hole_events)

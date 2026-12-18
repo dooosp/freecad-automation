@@ -191,6 +191,16 @@ with tempfile.TemporaryDirectory() as td:
     p_bl_a = export(blind_a, td, "blind_a.step")
     p_bl_b = export(blind_b, td, "blind_b.step")
     out["depth_only"] = sd.compare_step_files(p_bl_a, p_bl_b)
+    flipped = Part.makeBox(80, 80, 40).cut(Part.makeCylinder(5, 20, Vector(40, 40, -5)))
+    out["flipped_opening"] = sd.compare_step_files(p_bl_a, export(flipped, td, "other_end.step"))
+
+    def two_pockets(a, b, width=20):
+        p = Part.makeBox(100, 70, 15)
+        p = p.cut(Part.makeBox(10, 10, a+1, Vector(10, 10, 15-a)))
+        return p.cut(Part.makeBox(width, 100/width, b+1, Vector(60, 45, 15-b)))
+    for key, width in (("swapped_pockets", 20), ("equal_area_swap", 10)):
+        out[key] = sd.compare_step_files(export(two_pockets(3, 6, width), td, key+"a.step"),
+                                         export(two_pockets(6, 3, width), td, key+"b.step"))
 
     # 5) Bolt pattern change (4x PCD 44 -> 4x PCD 52)
     def make_flange(pcd, count=4):
@@ -337,6 +347,19 @@ print("__JSON_RESULT__:" + json.dumps(out))
         self.assertAlmostEqual(dep_ev[0]["delta_depth_mm"], 15.0, delta=0.1)
         self.assertEqual(events_of(data["depth_only"], "hole_position_changed"), [])
         self.assertEqual(events_of(data["depth_only"], "unclassified_geometry_change"), [])
+        flip = data["flipped_opening"]
+        self.assertTrue(flip["reinspection_required"])
+        self.assertTrue(flip["approval_blocked"])
+        self.assertEqual(len(events_of(flip, "hole_position_changed")), 1)
+        self.assertEqual(events_of(flip, "hole_depth_changed"), [])
+        self.assertEqual(flip["events"][0]["center_delta_mm"], 25)
+        self.assertIn("axial", flip["checklist"][0]["check"].lower())
+        for key, area in (("swapped_pockets", -30), ("equal_area_swap", 0)):
+            swap = data[key]
+            self.assertEqual(swap["deltas"]["surface_area_mm2"], area)
+            self.assertEqual(swap["deltas"]["volume_mm3"], 0)
+            self.assertTrue(swap["reinspection_required"])
+            self.assertEqual(len(events_of(swap, "unclassified_geometry_change")), 1)
 
         # 7) Bolt pattern change (PCD 44 -> 52)
         bp_ev = events_of(data["bolt_pattern"], "bolt_pattern_changed")

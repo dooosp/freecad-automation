@@ -467,13 +467,14 @@ def _measure_hole_to_outer_wall(
     excluded = direct_adj | same_coaxial_fids | confirmed_hole_fids | cavity_cap_fids | rim_chamfers
 
     best = None
-    for other_idx in owner_fids:
-        if other_idx in excluded:
-            continue
+    candidates = sorted(
+        (min(_bbox_lower_bound_distance(face_bboxes[fid], face_bboxes[i]) for fid in hole_fids), i)
+        for i in owner_fids if i not in excluded
+    )
+    for min_bb, other_idx in candidates:
         current_cap = best["distance_mm"] if best is not None else float("inf")
-        min_bb = min(_bbox_lower_bound_distance(face_bboxes[fid], face_bboxes[other_idx]) for fid in hole_fids)
         if min_bb >= current_cap:
-            continue
+            break
 
         other_face = faces[other_idx]
         min_dist = float("inf")
@@ -706,37 +707,31 @@ def _check_brep_dfm03(
     face_to_solid,
     face_neighbors,
     hole_to_group,
-    counterbore_hole_ids,
-    central_bore_index,
     constraints,
     FreeCAD,
 ):
     """DFM-03: Non-coaxial hole-to-hole remaining material spacing, distinguishing intersecting holes."""
-    checks = []
+    # Report the thinnest verified web once per distinct pair of axes. A
+    # larger seat is part of the same drill, but can be closest to another
+    # drill. Keep intersections separate from remaining material warnings.
+    findings = {}
     spacing_factor = float(constraints["hole_spacing_factor"])
 
     n = len(confirmed_holes)
     for i in range(n):
         h1 = confirmed_holes[i]
-        if h1["index"] in counterbore_hole_ids:
-            continue
-        if central_bore_index is not None and h1["index"] == central_bore_index:
-            continue
         s1 = face_to_solid.get(h1["index"])
         if s1 is None:
             continue
 
         for j in range(i + 1, n):
             h2 = confirmed_holes[j]
-            if h2["index"] in counterbore_hole_ids:
-                continue
-            if central_bore_index is not None and h2["index"] == central_bore_index:
-                continue
             if face_to_solid.get(h2["index"]) != s1:
                 continue
             # Never treat coaxial step segments as two separate holes.
             if hole_to_group[h1["index"]] == hole_to_group[h2["index"]]:
                 continue
+            pair = tuple(sorted((hole_to_group[h1["index"]], hole_to_group[h2["index"]])))
 
             fids1 = list(h1.get("face_indices", [h1["index"]]))
             fids2 = list(h2.get("face_indices", [h2["index"]]))
@@ -784,7 +779,7 @@ def _check_brep_dfm03(
             }
 
             if shares_edge or min_dist <= INTERSECTING_HOLE_DIST_TOL_MM:
-                checks.append(DFMCheck(
+                findings[pair, "intersection"] = DFMCheck(
                     "DFM-03",
                     "info",
                     f"Intersecting holes detected between {_hole_descriptor(h1)} and {_hole_descriptor(h2)} (dist={min_dist:.3f}mm); check intersection burrs and drill sequence",
@@ -812,10 +807,13 @@ def _check_brep_dfm03(
                         "delta": 0.0,
                         "confidence": "high",
                     },
-                ))
+                )
                 continue
 
             if min_dist >= min_spacing - 1e-6:
+                continue
+            prior = findings.get((pair, "web"))
+            if prior is not None and prior.actual_value <= min_dist:
                 continue
 
             # Verify actual solid material remaining between the two holes (reject air gaps across slots/channels).
@@ -828,7 +826,7 @@ def _check_brep_dfm03(
                 continue
 
             deficit = min_spacing - min_dist
-            checks.append(DFMCheck(
+            findings[pair, "web"] = DFMCheck(
                 "DFM-03",
                 "warning",
                 f"Hole spacing {min_dist:.1f}mm between {_hole_descriptor(h1)} and {_hole_descriptor(h2)} < recommended {min_spacing:.1f}mm ({spacing_factor:g}x dia {ref_dia:.1f}mm)",
@@ -859,9 +857,9 @@ def _check_brep_dfm03(
                     "delta": round(min_dist - min_spacing, 3),
                     "confidence": "high",
                 },
-            ))
+            )
 
-    return checks
+    return list(findings.values())
 
 
 def _face_inward_tangent_from_edge(face, edge, t_mid, midpoint, face_normal, FreeCAD):
@@ -1160,6 +1158,27 @@ def _ray_hits_solid_length(owner, p_start, direction, max_len, Part, FreeCAD):
         return 0.0
 
 
+def _parallel_ray_lengths(owner, starts, direction, max_len, Part, FreeCAD):
+    """Intersect a parallel bundle in one BOP, assigning each edge to its source ray."""
+    if not starts:
+        return []
+    try:
+        rays = [Part.makeLine(FreeCAD.Vector(*p), FreeCAD.Vector(*_vec_add(p, _vec_scale(direction, max_len))))
+                for p in starts]
+        hit = Part.makeCompound(rays).common(owner)
+        lengths = [0.0] * len(starts)
+        for edge in hit.Edges:
+            p = _vec_tuple(edge.CenterOfMass)
+            distances = [_point_to_line_distance_3d(p, q, direction) for q in starts]
+            idx = min(range(len(starts)), key=distances.__getitem__)
+            if distances[idx] > 1e-5:
+                raise ValueError("Unresolved ray intersection")
+            lengths[idx] += edge.Length
+        return lengths
+    except Exception:
+        return [_ray_hits_solid_length(owner, p, direction, max_len, Part, FreeCAD) for p in starts]
+
+
 def _check_brep_dfm06(
     shape,
     faces,
@@ -1221,21 +1240,18 @@ def _check_brep_dfm06(
                 r_probe = r_big - min(0.25, 0.1 * r_big)
             for h in seg_grp["holes"]:
                 c3 = tuple(h["center"])
-                plus_occluded_votes = 0
-                minus_occluded_votes = 0
+                starts = []
                 for deg in (0.0, 90.0, 180.0, 270.0):
                     rad = math.radians(deg)
                     radial = _vec_add(_vec_scale(e1, math.cos(rad)), _vec_scale(e2, math.sin(rad)))
-                    p_start = _vec_add(c3, _vec_scale(radial, r_probe))
-                    hit_plus = _ray_hits_solid_length(owner, p_start, ax, ray_len, Part, FreeCAD)
-                    hit_minus = _ray_hits_solid_length(owner, p_start, _vec_scale(ax, -1.0), ray_len, Part, FreeCAD)
-                    if hit_plus > RAY_OCCLUSION_MIN_HIT_MM:
-                        plus_occluded_votes += 1
-                    if hit_minus > RAY_OCCLUSION_MIN_HIT_MM:
-                        minus_occluded_votes += 1
+                    starts.append(_vec_add(c3, _vec_scale(radial, r_probe)))
 
-                occluded_plus = plus_occluded_votes >= 3
-                occluded_minus = minus_occluded_votes >= 3
+                def occluded(direction):
+                    hits = _parallel_ray_lengths(owner, starts, direction, ray_len, Part, FreeCAD)
+                    return sum(d > RAY_OCCLUSION_MIN_HIT_MM for d in hits) >= 3
+
+                occluded_plus = occluded(ax)
+                occluded_minus = occluded(_vec_scale(ax, -1.0))
                 if occluded_plus and occluded_minus:
                     trapped_segments.append((h, ["+axis", "-axis"]))
                 else:
@@ -1394,9 +1410,17 @@ def _check_brep_dfm06(
             u0, u1, v0, v1 = face.ParameterRange
             if abs(u1 - u0) < 1e-3 or abs(v1 - v0) < 1e-3:
                 continue
-            visible_count = 0
-            occluded_count = 0
-            max_hit = 0.0
+            n_out = _normalize_vec(_vec_tuple(face.normalAt(u0, v0)))
+            if n_out is None:
+                continue
+            # A planar face at the support plane of the bounding box cannot
+            # be occluded in its outward direction.
+            far_corner = (bb.XMax if n_out[0] >= 0 else bb.XMin,
+                          bb.YMax if n_out[1] >= 0 else bb.YMin,
+                          bb.ZMax if n_out[2] >= 0 else bb.ZMin)
+            if _vec_dot(_vec_sub(far_corner, _vec_tuple(face.CenterOfMass)), n_out) <= 0.05:
+                continue
+            starts = []
             for uf in (0.15, 0.35, 0.5, 0.65, 0.85):
                 u = u0 + (u1 - u0) * uf
                 for vf in (0.15, 0.35, 0.5, 0.65, 0.85):
@@ -1405,25 +1429,20 @@ def _check_brep_dfm06(
                         pt_vec = face.valueAt(u, v)
                         if not face.isInside(pt_vec, 1e-4, True):
                             continue
-                        n_out = _normalize_vec(_vec_tuple(face.normalAt(u, v)))
                     except Exception:
                         continue
-                    if n_out is None:
-                        continue
-                    p_air = _vec_add(_vec_tuple(pt_vec), _vec_scale(n_out, 0.05))
-                    hit_len = _ray_hits_solid_length(owner, p_air, n_out, ray_len, Part, FreeCAD)
-                    if hit_len > RAY_OCCLUSION_MIN_HIT_MM:
-                        occluded_count += 1
-                        max_hit = max(max_hit, hit_len)
-                    else:
-                        visible_count += 1
+                    starts.append(_vec_add(_vec_tuple(pt_vec), _vec_scale(n_out, 0.05)))
+
+            lengths = _parallel_ray_lengths(owner, starts, n_out, ray_len, Part, FreeCAD)
+            occluded_count = sum(d > RAY_OCCLUSION_MIN_HIT_MM for d in lengths)
+            visible_count = len(lengths) - occluded_count
 
             if visible_count > 0 and occluded_count > 0:
                 candidate_floors.append({
                     "face_index": f_idx,
                     "visible_samples": visible_count,
                     "occluded_samples": occluded_count,
-                    "max_occluder_depth_mm": round(max_hit, 3),
+                    "max_occluder_depth_mm": round(max(lengths), 3),
                 })
 
         if candidate_floors:
@@ -1551,7 +1570,7 @@ def _find_dfm_excluded_central_bore_index(central_bore, cylinders):
     return None
 
 
-def run_brep_dfm_on_shape(shape, config=None, *, source_path=None, analysis_source="step_brep"):
+def run_brep_dfm_on_shape(shape, config=None, *, source_path=None, analysis_source="step_brep", _features=None):
     """Run B-Rep DFM-01..06 directly on an in-memory FreeCAD Part.Shape."""
     import FreeCAD
     import Part
@@ -1578,12 +1597,19 @@ def run_brep_dfm_on_shape(shape, config=None, *, source_path=None, analysis_sour
             solid_to_fids[s_idx].append(f_idx)
 
     # Share A2/A3 verified geometry extraction.
-    cylinders = extract_cylinders_from_step(shape, cylinders_only=True, merge_split_faces=True)
-    surface_types = summarize_surface_types(shape)
     face_neighbors = _build_face_edge_adjacency(faces)
-    bolt_circles = detect_bolt_patterns(cylinders)
-    central_bore = find_central_bore(cylinders, shape.BoundBox, bolt_circles=bolt_circles, shape=shape)
-    fillets, chamfers = detect_fillets_chamfers(shape, cylinders=cylinders, face_neighbors=face_neighbors)
+    if _features is None:
+        cylinders = extract_cylinders_from_step(shape)
+        surface_types = summarize_surface_types(shape)
+        central_bore = find_central_bore(cylinders, shape.BoundBox, bolt_circles=detect_bolt_patterns(cylinders),
+                                         shape=shape) if len(solids) == 1 else None
+        fillets, chamfers = detect_fillets_chamfers(shape, cylinders=cylinders, face_neighbors=face_neighbors)
+    else:
+        # Only used in-process on the same shape. Never sourced from config or CLI JSON.
+        cylinders = _features["cylinders"]
+        surface_types = _features["surface_types"]
+        central_bore = _features["central_bore"]
+        fillets, chamfers = _features["fillets"], _features["chamfers"]
 
     confirmed_holes = [
         c for c in cylinders
@@ -1626,8 +1652,6 @@ def run_brep_dfm_on_shape(shape, config=None, *, source_path=None, analysis_sour
         face_to_solid,
         face_neighbors,
         hole_to_group,
-        counterbore_hole_ids,
-        central_bore_index,
         constraints,
         FreeCAD,
     ))

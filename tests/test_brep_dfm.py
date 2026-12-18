@@ -175,6 +175,18 @@ with tempfile.TemporaryDirectory() as td:
     s_cb = s_cb.cut(Part.makeCylinder(9.0, 15.0, Vector(40, 40, 30), Vector(0, 0, 1)))
     out["coaxial_cb"] = run_on_solid(s_cb, td, "coaxial_cb", access_axis=[0, 0, 1])
 
+    # Same pilot spacing, different upper diameters. Only the two seats violate spacing.
+    for offset in (20.3, 41.0):
+        pilots = Part.makeBox(120, 100, 15)
+        for x in (60 - offset / 2, 60 + offset / 2):
+            pilots = pilots.cut(Part.makeCylinder(5, 17, Vector(x, 50, -1)))
+        if offset == 20.3:
+            out["pilots"] = run_on_solid(pilots, td, "pilots", access_axis=[0, 0, 1])
+        for x in (60 - offset / 2, 60 + offset / 2):
+            pilots = pilots.cut(Part.makeCylinder(10, 5, Vector(x, 50, 11)))
+        key = "close_seats" if offset < 40 else "far_seats"
+        out[key] = run_on_solid(pilots, td, key, access_axis=[0, 0, 1])
+
     # --- DFM-03 INTERSECTING HOLES: cross-drilled Ø6 intersecting Ø10 -> distinguished from near non-intersecting ---
     s_cross = Part.makeBox(80, 80, 40)
     s_cross = s_cross.cut(Part.makeCylinder(5.0, 50.0, Vector(40, 40, -5), Vector(0, 0, 1)))
@@ -297,6 +309,13 @@ print("__JSON_RESULT__:" + json.dumps(out))
 
         self.assertEqual(rules(data["far_holes"], "DFM-03", {"warning", "error"}), [])
         self.assertEqual(rules(data["coaxial_cb"], "DFM-03", {"warning", "error"}), [])
+        for label in ("pilots", "far_seats"):
+            self.assertEqual(rules(data[label], "DFM-03"), [])
+        seat = rules(data["close_seats"], "DFM-03", {"warning"})
+        self.assertEqual(len(seat), 1)
+        self.assertAlmostEqual(seat[0]["actual_value"], 0.3, places=3)
+        self.assertTrue(seat[0]["evidence"]["material_verified"])
+        self.assertLess(data["close_seats"]["score"], 100)
 
         cross_h = data["cross_holes"]
         self.assertEqual(rules(cross_h, "DFM-03", {"warning", "error"}), [])

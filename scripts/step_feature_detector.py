@@ -319,14 +319,19 @@ def _find_owning_solid_index(face, solid_face_lists):
     return None
 
 
-def _probe_solid_radial_sense(owner, pt, r_inward, radius, height, FreeCAD):
-    """Probe owning solid at P + eps*r (toward axis) and P - eps*r (away from axis)."""
-    if owner is None:
-        return "ambiguous"
+def _radial_epsilon(radius, height):
     local_scale = min(radius, height) if height > 1e-4 else radius
     base_eps = min(0.05 * local_scale, 0.1)
     if base_eps <= 1e-5:
         base_eps = max(0.05 * local_scale, 2e-5)
+    return base_eps
+
+
+def _probe_solid_radial_sense(owner, pt, r_inward, radius, height, FreeCAD):
+    """Probe owning solid at P + eps*r (toward axis) and P - eps*r (away from axis)."""
+    if owner is None:
+        return "ambiguous"
+    base_eps = _radial_epsilon(radius, height)
 
     for factor in (1.0, 0.2, 0.04):
         eps = base_eps * factor
@@ -345,6 +350,39 @@ def _probe_solid_radial_sense(owner, pt, r_inward, radius, height, FreeCAD):
         if in_plus and not in_minus:
             return "external"
     return "ambiguous"
+
+
+def _radial_votes(owner, probes, radius, height, FreeCAD, Part):
+    """Keep a scalar isInside cross-check and batch the other OCCT point pairs.
+
+    Classifying every point separately rebuilds the solid classifier repeatedly.
+    Fall back to the original multi-epsilon probe on ambiguous intersections.
+    """
+    def scalar(pair):
+        return _probe_solid_radial_sense(owner, *pair, radius, height, FreeCAD)
+
+    if owner is None or len(probes) < 3:
+        return [scalar(pair) for pair in probes]
+    first = scalar(probes[0])
+    if first == "ambiguous":
+        return [first] * len(probes)
+    eps = _radial_epsilon(radius, height)
+    points = [FreeCAD.Vector(*_vec_add(p, _vec_scale(r, sign * eps)))
+              for p, r in probes[1:] for sign in (1, -1)]
+    try:
+        interior = Part.makeCompound([Part.Vertex(p) for p in points]).common(owner)
+        hits = [v.Point for v in interior.Vertexes]
+        inside = [any((p - h).Length < 1e-7 for h in hits) for p in points]
+    except Exception:
+        return [first] + [scalar(pair) for pair in probes[1:]]
+    votes = [first]
+    for i, pair in enumerate(probes[1:]):
+        plus, minus = inside[2*i:2*i+2]
+        if plus == minus:
+            votes.append(scalar(pair))
+        else:
+            votes.append("external" if plus else "internal")
+    return votes
 
 
 def _faces_share_edge(face_a, face_b):
@@ -465,6 +503,7 @@ def _merge_split_cylinder_records(raw_records, faces):
 
         merged_records.append({
             "index": face_indices[0],
+            "solid_index": primary["_solid_index"],
             "face_indices": face_indices,
             "merged_face_count": len(face_indices),
             "radius": round(primary["_radius"], 3),
@@ -607,7 +646,7 @@ def extract_cylinders_from_step(shape, *, cylinders_only=True, merge_split_faces
         owner = solids[solid_idx] if solid_idx is not None else None
 
         normal_votes = []
-        solid_votes = []
+        probes = []
         for u, v, pt in samples:
             q = _vec_add(origin, _vec_scale(axis, _vec_dot(_vec_sub(pt, origin), axis)))
             r_inward = _normalize_vec(_vec_sub(q, pt))
@@ -627,8 +666,9 @@ def extract_cylinders_from_step(shape, *, cylinders_only=True, merge_split_faces
                     normal_votes.append("external")
                 else:
                     normal_votes.append("ambiguous")
-            solid_votes.append(_probe_solid_radial_sense(owner, pt, r_inward, radius, height, FreeCAD))
+            probes.append((pt, r_inward))
 
+        solid_votes = _radial_votes(owner, probes, radius, height, FreeCAD, Part)
         radial_sense, verified, confidence = _resolve_radial_classification(normal_votes, solid_votes)
         is_full = span_deg >= _FULL_CYLINDER_MIN_DEG
         is_hole = radial_sense == "internal" and verified and is_full
@@ -653,6 +693,7 @@ def extract_cylinders_from_step(shape, *, cylinders_only=True, merge_split_faces
             "classification_confidence": confidence,
             "is_hole": is_hole,
             "_can_merge": verified and not is_full and solid_idx is not None,
+            "solid_index": solid_idx,
             "_solid_index": solid_idx,
             "_origin": origin,
             "_axis": axis,
@@ -831,8 +872,8 @@ def _check_bolt_angular_regularity(points_2d, cx, cy):
 
     Accepts:
     - Full regular N-hole circle (N >= 3): all N gaps within tolerance of 360/N.
-    - Partial regular circle with at most 1 missing slot (N >= 4, M = N + 1):
-      (N - 1) gaps match 360/M and 1 gap matches 720/M within strict tolerance.
+    - Partial regular circle with one omitted position, or two isolated
+      omissions when at least 80% of the pitch positions are populated.
     """
     n = len(points_2d)
     if n < 3:
@@ -851,16 +892,16 @@ def _check_bolt_angular_regularity(points_2d, cx, cy):
     if max(abs(g - full_pitch) for g in gaps) <= full_tol:
         return True, "full_regular", gaps
 
-    # Case 2: Partial regular bolt circle with 1 missing slot (N >= 4, M = N + 1)
-    if n >= 4:
-        m = n + 1
-        part_pitch = 360.0 / m
+    for missing in (1, 2):
+        if n < 4 * missing:
+            continue
+        part_pitch = 360.0 / (n + missing)
         part_tol = min(BOLT_PARTIAL_ANGLE_TOL_DEG, 0.10 * part_pitch)
         sorted_gaps = sorted(gaps)
-        small_ok = all(abs(g - part_pitch) <= part_tol for g in sorted_gaps[:-1])
-        large_ok = abs(sorted_gaps[-1] - 2.0 * part_pitch) <= part_tol
+        small_ok = all(abs(g - part_pitch) <= part_tol for g in sorted_gaps[:-missing])
+        large_ok = all(abs(g - 2.0 * part_pitch) <= part_tol for g in sorted_gaps[-missing:])
         if small_ok and large_ok:
-            return True, "partial_regular", gaps
+            return True, "partial_regular" if missing == 1 else "partial_two_missing", gaps
 
     return False, "irregular", gaps
 
@@ -891,6 +932,7 @@ def _evaluate_bolt_subset(sub_holes, sub_pts, group_axis, e1, e2):
     hole_indices = [h["index"] for h in sub_holes]
     return {
         "count": len(sub_holes),
+        "solid_index": sub_holes[0].get("solid_index"),
         "hole_radius": round(avg_hole_r, 3),
         "hole_diameter": round(avg_hole_r * 2.0, 3),
         "pcd": round(pcd, 3),
@@ -936,6 +978,8 @@ def detect_bolt_patterns(cylinders):
         r = float(cyl["radius"])
         placed = False
         for cluster in ar_clusters:
+            if cluster["solid_index"] != cyl.get("solid_index"):
+                continue
             rep_axis = cluster["axis"]
             rep_r = cluster["avg_r"]
             r_tol = max(BOLT_RADIUS_TOL_MM, BOLT_RADIUS_REL_TOL * max(r, rep_r))
@@ -953,7 +997,7 @@ def detect_bolt_patterns(cylinders):
                 placed = True
                 break
         if not placed:
-            ar_clusters.append({"axis": axis, "avg_r": r, "items": [(cyl, axis)]})
+            ar_clusters.append({"solid_index": cyl.get("solid_index"), "axis": axis, "avg_r": r, "items": [(cyl, axis)]})
 
     bolt_circles = []
     for cluster in ar_clusters:
@@ -1061,7 +1105,29 @@ def detect_bolt_patterns(cylinders):
                 bolt_circles.append(_strip_internal_fields(cand))
 
     bolt_circles.sort(key=lambda bc: (-bc["count"], bc["pcd"], bc["hole_diameter"]))
-    return bolt_circles
+    # Two adjacent steps on the same set of axes describe one pattern.
+    # Keep the smaller pilot diameter and never merge remote planes.
+    distinct = []
+    for circle in bolt_circles:
+        if not any(_same_stepped_pattern(prev, circle) for prev in distinct):
+            distinct.append(circle)
+    return distinct
+
+
+def _same_stepped_pattern(a, b):
+    if (a["count"] != b["count"] or a["holes"][0].get("solid_index") != b["holes"][0].get("solid_index")
+            or abs(a["pcd"] - b["pcd"]) > COAXIAL_DIST_TOL_MM
+            or abs(_vec_dot(a["axis"], b["axis"])) < math.cos(math.radians(BOLT_AXIS_ANGLE_TOL_DEG))):
+        return False
+    for h in a["holes"]:
+        if not any(
+            _point_to_line_distance_3d(k["center"], h["center"], h["axis"]) <= COAXIAL_DIST_TOL_MM
+            and abs(abs(_vec_dot(_vec_sub(h["center"], k["center"]), h["axis"]))
+                    - (h["height"] + k["height"]) / 2) <= COAXIAL_DIST_TOL_MM
+            for k in b["holes"]
+        ):
+            return False
+    return True
 
 
 def _collect_shape_sample_points(shape):
@@ -1717,9 +1783,11 @@ def identify_hole_wall_pairs(shape, cylinders, face_neighbors=None, fillets=None
 
         best_by_kind = {"outer_wall": None, "edge_feature": None, "hole_to_hole": None}
 
-        for other_idx in solid_to_fids[owner_idx]:
-            if other_idx in excluded:
-                continue
+        candidates = sorted(
+            (min(_bbox_lower_bound_distance(face_bboxes[fid], face_bboxes[i]) for fid in hole_fids), i)
+            for i in solid_to_fids[owner_idx] if i not in excluded
+        )
+        for min_bb_lb, other_idx in candidates:
             is_other_hole = other_idx in confirmed_hole_fids
             if is_other_hole:
                 other_cyl = hole_by_fid.get(other_idx)
@@ -1735,7 +1803,6 @@ def identify_hole_wall_pairs(shape, cylinders, face_neighbors=None, fillets=None
 
             current_best = best_by_kind[wall_kind]
             current_cap = current_best["_raw_dist"] if current_best is not None else float("inf")
-            min_bb_lb = min(_bbox_lower_bound_distance(face_bboxes[fid], face_bboxes[other_idx]) for fid in hole_fids)
             if min_bb_lb >= current_cap:
                 continue
 
@@ -1987,7 +2054,6 @@ def analyze_step(filepath):
     try:
         init_freecad()
         import Part
-        from _shapes import get_metadata
     except Exception as exc:
         return _error_result(
             FREECAD_RUNTIME_UNAVAILABLE,
@@ -2011,6 +2077,12 @@ def analyze_step(filepath):
             str(exc),
         )
 
+    return analyze_shape(shape, filepath)
+
+
+def analyze_shape(shape, filepath):
+    """Inspect the same imported solid used by a downstream DFM pass."""
+    from _shapes import get_metadata
     invalid_error = validate_step_shape(shape, filepath)
     if invalid_error is not None:
         return invalid_error
@@ -2026,19 +2098,21 @@ def analyze_step(filepath):
         cylinders = extract_cylinders_from_step(shape, cylinders_only=True, merge_split_faces=True)
         surface_types = summarize_surface_types(shape)
         face_neighbors = _build_face_edge_adjacency(list(getattr(shape, "Faces", []) or []))
-        bolt_circles = detect_bolt_patterns(cylinders)
-        central_bore = find_central_bore(cylinders, bbox, bolt_circles=bolt_circles, shape=shape)
+        patterns = detect_bolt_patterns(cylinders)
+        bolt_circles = patterns if body_count == 1 else []
+        central_bore = find_central_bore(cylinders, bbox, bolt_circles=bolt_circles, shape=shape) if body_count == 1 else None
         fillets, chamfers = detect_fillets_chamfers(shape, cylinders=cylinders, face_neighbors=face_neighbors)
         hole_wall_pairs = identify_hole_wall_pairs(
             shape, cylinders, face_neighbors=face_neighbors, fillets=fillets, chamfers=chamfers
         )
 
         # Estimate part type
-        part_type = estimate_part_type(bbox, central_bore, bolt_circles, cylinders, shape=shape)
+        part_type = "assembly" if body_count > 1 else estimate_part_type(bbox, central_bore, bolt_circles, cylinders, shape=shape)
 
         features = {
             "cylinders": cylinders,
             "bolt_circles": bolt_circles,
+            "component_bolt_circles": patterns if body_count > 1 else [],
             "central_bore": central_bore,
             "fillets": fillets,
             "chamfers": chamfers,

@@ -147,6 +147,41 @@ const REVIEW_PACK = join(ROOT, 'tests', 'fixtures', 'd-artifacts', 'sample_revie
   const checksheet = renderInspectionChecksheet(deltaPlan);
   assert.match(checksheet, /geom:axis_pair_1_2/);
   assert.match(checksheet, /,62,,,mm,/);
+
+  const axial = buildStepRevisionImpactReport({
+    stepDiff: {
+      ...syntheticBoreShiftDiff,
+      events: [{
+        ...syntheticBoreShiftDiff.events[0],
+        before_center: [24, 18, 12.5], after_center: [24, 18, 2.5],
+        center_delta_mm: 10, displacement_vector_mm: [0, 0, -10],
+        axial_moves: [{ before_range_mm: [10, 15], after_range_mm: [0, 5], delta_mm: -10 }],
+      }],
+      center_distance_changes: [],
+    },
+    baselineStepSha256: '1'.repeat(64),
+    candidateStepSha256: '2'.repeat(64),
+  });
+  assert.equal(axial.reinspection_plan.status, 'blocked');
+  assert.equal(axial.summary.reinspection_required_count, 1);
+  assert.match(axial.reinspection_plan.items[0].recommended_inspection_scope, /axial placement/);
+  const swapped = buildStepRevisionImpactReport({
+    stepDiff: {
+      success: true,
+      events: [{
+        event_type: 'unclassified_geometry_change',
+        feature_id: 'geom:unclassified_residual',
+        plane_area_changes: [{ normal: [1, 0, 0], offset_mm: 10, before_mm2: 30, after_mm2: 60 }],
+        residual_volume_delta_mm3: 0,
+      }],
+    },
+    baselineStepSha256: '1'.repeat(64),
+    candidateStepSha256: '2'.repeat(64),
+  });
+  assert.equal(swapped.summary.reinspection_required_count, 1);
+  assert.ok(swapped.summary.review_required_count > 0);
+  assert.equal(swapped.reinspection_plan.status, 'blocked');
+  assert.match(swapped.reinspection_plan.items[0].recommended_inspection_scope, /pocket depths/);
 }
 
 // 2) Real FreeCAD runtime CLI end-to-end: A->A and A->B isolated anonymous STEP files

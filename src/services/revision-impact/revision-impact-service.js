@@ -3338,6 +3338,10 @@ export function buildStepRevisionImpactReport({
     const etype = ev?.event_type;
     const entityId = normalizeStepEntityId(ev?.feature_id, `geom:event_${idx + 1}`);
     if (etype === 'hole_position_changed' || etype === 'boss_position_changed') {
+      const axialMoves = asArray(ev.axial_moves);
+      const movement = axialMoves.length
+        ? 'axial placement and opening side'
+        : 'lateral position';
       pushChange({
         basisKey: `${etype}:${entityId}`,
         changeType: 'geometry_feature_modified',
@@ -3351,16 +3355,17 @@ export function buildStepRevisionImpactReport({
           center_mm: ev.after_center ?? null,
           center_delta_mm: ev.center_delta_mm ?? null,
           displacement_vector_mm: ev.displacement_vector_mm ?? null,
+          ...(axialMoves.length ? { axial_moves: axialMoves } : {}),
           coaxial_segment_count: asArray(ev.coaxial_segments).length,
         },
         unit: 'mm',
         determinability: 'determined',
-        rationale: `Coaxial feature ${entityId} shifted laterally by ${ev.center_delta_mm} mm across ${asArray(ev.coaxial_segments).length || 1} coaxial segment(s); tolerance and datum authority remain unresolved in STEP-only comparison.`,
+        rationale: `Check ${movement} of ${entityId} after a 3D shift of ${ev.center_delta_mm} mm. STEP geometry alone cannot establish tolerance or datum authority.`,
         severity: 'high',
         requiredAction: 'reinspect',
         meta: {
           category: etype,
-          scopeText: `Verify 3D axis position of ${entityId} after lateral shift of ${ev.center_delta_mm} mm.`,
+          scopeText: `Verify ${movement} of ${entityId} after a 3D shift of ${ev.center_delta_mm} mm.`,
         },
       });
     } else if (etype === 'hole_diameter_changed' || etype === 'boss_diameter_changed') {
@@ -3473,6 +3478,30 @@ export function buildStepRevisionImpactReport({
         },
       });
     } else if (etype === 'unclassified_geometry_change') {
+      // The planar change is measurable even if the pocket/profile causing
+      // it is unknown. Retain the unresolved residual and its release block.
+      const planes = asArray(ev.plane_area_changes);
+      if (planes.length) {
+        const areas = (field) => planes.map((p) => ({
+          normal: [...p.normal], offset_mm: p.offset_mm, trimmed_area_mm2: p[field],
+        }));
+        pushChange({
+          basisKey: `planar_areas:${entityId}`,
+          changeType: 'geometry_feature_modified',
+          affectedEntityId: 'geom:planar_areas',
+          beforeValue: areas('before_mm2'),
+          afterValue: areas('after_mm2'),
+          unit: 'mm2',
+          determinability: 'determined',
+          rationale: `The non-circular trimmed area changed on ${planes.length} supporting planes.`,
+          severity: 'high',
+          requiredAction: 'reinspect',
+          meta: {
+            category: 'plane_area_changed',
+            scopeText: 'Reinspect changed planar boundaries and pocket depths against the authorized drawing.',
+          },
+        });
+      }
       pushChange({
         basisKey: `${etype}:${entityId}`,
         changeType: 'geometry_feature_modified',
@@ -3487,6 +3516,8 @@ export function buildStepRevisionImpactReport({
           volume_mm3: stepDiff.candidate?.volume_mm3 ?? null,
           face_count: stepDiff.candidate?.face_count ?? null,
           residual_volume_delta_mm3: ev.residual_volume_delta_mm3 ?? null,
+          surface_area_delta_mm2: ev.surface_area_delta_mm2 ?? null,
+          changed_plane_area_count: ev.changed_plane_area_count ?? null,
           reasons: asArray(ev.reasons),
         },
         unit: 'mm3',

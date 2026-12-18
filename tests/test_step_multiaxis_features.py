@@ -201,6 +201,23 @@ class TestMultiAxisLogicPlainPython(unittest.TestCase):
         self.assertEqual(bcs_tri[0]["count"], 3)
         self.assertAlmostEqual(bcs_tri[0]["pcd"], 40.0, delta=0.05)
 
+    def test_no_patterns_across_solids_and_two_missing_slots(self):
+        import step_feature_detector as sfd
+
+        holes = []
+        for i in range(12):
+            if i in (0, 6):
+                continue
+            a = math.radians(30 * i)
+            hole = _make_hole(i, (45 * math.cos(a), 45 * math.sin(a), 4), (0, 0, 1))
+            holes.append(dict(hole, solid_index=0))
+        patterns = sfd.detect_bolt_patterns(holes)
+        self.assertEqual(len(patterns), 1)
+        self.assertEqual(patterns[0]["count"], 10)
+        self.assertAlmostEqual(patterns[0]["pcd"], 90)
+        # Each hole belongs to a different part in an assembled stack.
+        self.assertEqual(sfd.detect_bolt_patterns([dict(h, solid_index=i) for i, h in enumerate(holes)]), [])
+
     def test_subset_deduplication_and_noise_hole_rejection(self):
         import step_feature_detector as sfd
 
