@@ -15,6 +15,7 @@ import argparse
 from datetime import datetime, timezone
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -81,6 +82,28 @@ def _extract_marker_json(stdout_text, marker="__BENCH_RESULT__:"):
     return None
 
 
+def _dominant_plane_gap(shape):
+    """Normal separation of the two largest opposing planar faces of a single web.
+
+    This dimension is only scored for a drawing that identifies this datum pair.
+    It is independent of a hole-to-wall DFM-01 measurement.
+    """
+    if len(shape.Solids) != 1:
+        return None
+    planes = sorted((f for f in shape.Faces if type(f.Surface).__name__ == "Plane"),
+                    key=lambda f: f.Area, reverse=True)
+    if len(planes) < 2:
+        return None
+    a, b = planes[:2]
+    normal = a.normalAt(0, 0)
+    if normal.dot(b.normalAt(0, 0)) > -0.999999:
+        return None
+    thickness = (a.CenterOfMass - b.CenterOfMass).dot(normal)
+    if thickness <= 0 or abs(a.distToShape(b)[0] - thickness) > 1e-4:
+        return None
+    return round(thickness, 5)
+
+
 def _run_single_model_worker(filepath, process="machining"):
     """Worker body executed inside FreeCADCmd for one STEP file."""
     from _bootstrap import init_freecad
@@ -117,7 +140,7 @@ def _run_single_model_worker(filepath, process="machining"):
         }
 
     t_feat_start = time.perf_counter()
-    feat = sfd.analyze_step(filepath)
+    feat = sfd.analyze_shape(shape, filepath)
     feat_ms = round((time.perf_counter() - t_feat_start) * 1000.0, 2)
     if not feat.get("success", False):
         return {
@@ -142,9 +165,18 @@ def _run_single_model_worker(filepath, process="machining"):
         {"manufacturing": {"process": process}},
         source_path=filepath,
         analysis_source="step_brep",
+        _features=feat_body,
     )
     dfm_ms = round((time.perf_counter() - t_dfm_start) * 1000.0, 2)
+    try:
+        plane_gap = _dominant_plane_gap(shape)
+    except (Part.OCCError, ValueError, RuntimeError):
+        plane_gap = None
     total_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+    if dfm.get("success") is not True:
+        return {"stage": "dfm", "valid": False, "error_code": dfm.get("code", "DFM_FAILED"),
+                "error": dfm.get("error", "DFM did not complete"), "elapsed_ms": total_ms,
+                "feature_ms": feat_ms, "dfm_ms": dfm_ms}
 
     dfm_rules = {}
     for code in ("DFM-01", "DFM-02", "DFM-03", "DFM-04", "DFM-05", "DFM-06"):
@@ -195,6 +227,7 @@ def _run_single_model_worker(filepath, process="machining"):
         "feature_ms": feat_ms,
         "dfm_ms": dfm_ms,
         "geometry": {
+            "dominant_plane_gap_mm": plane_gap,
             "faces": len(faces),
             "solids": len(shape.Solids),
             "volume_mm3": round(float(shape.Volume), 3),
@@ -204,6 +237,10 @@ def _run_single_model_worker(filepath, process="machining"):
         },
         "features": {
             "part_type": feat.get("part_type"),
+            "component_bolt_patterns": [
+                {"solid_index": bp["solid_index"], "count": bp["count"], "pcd_mm": bp["pcd"]}
+                for bp in feat_body.get("component_bolt_circles", [])
+            ],
             "total_cylinders": len(cylinders),
             "cylinder_hole_segments": len(confirmed_holes),
             "coaxial_hole_axes": len(coaxial_units),
@@ -293,7 +330,9 @@ def evaluate_model_against_ground_truth(expected, observed):
     Returns dict with per-criterion outcomes, overall verdict ('match'|'partial'|'fail'|'unverified'),
     and explicit mismatch explanations. Null criteria are recorded as 'unverified'.
     """
-    if not observed.get("valid", False):
+    if not observed.get("valid", False) or (observed.get("dfm") or {}).get("success") is not True:
+        reason = (f"{observed.get('error_code')}: {observed.get('error')}"
+                  if not observed.get("valid") else "DFM_FAILED: no successful DFM result")
         return {
             "verdict": "fail",
             "checked_count": 0,
@@ -305,10 +344,10 @@ def evaluate_model_against_ground_truth(expected, observed):
                     "criterion": "step_validity_and_execution",
                     "status": "fail",
                     "expected": "valid STEP geometry and completed analysis",
-                    "observed": f"{observed.get('error_code')}: {observed.get('error')}",
+                    "observed": reason,
                 }
             ],
-            "mismatches": [f"{observed.get('error_code')}: {observed.get('error')}"],
+            "mismatches": [reason],
         }
 
     geom = observed["geometry"]
@@ -381,6 +420,15 @@ def evaluate_model_against_ground_truth(expected, observed):
         ok = exp_n in obs_bp_counts
         record("bolt_pattern_hole_count", "pass" if ok else "fail", f"pattern with {exp_n} holes", obs_bp_counts)
 
+    if expected.get("bolt_pattern_pcd_mm") is not None:
+        pitch = float(expected["bolt_pattern_pcd_mm"])
+        tol = max(1.0, pitch * 0.02)
+        count = expected.get("bolt_pattern_expected_holes")
+        pitches = [bp["pcd_mm"] for bp in feat.get("bolt_patterns", [])
+                   if (count is None or bp.get("count") == count) and bp.get("pcd_mm") is not None]
+        ok = any(abs(value - pitch) <= tol for value in pitches)
+        record("bolt_pattern_pcd_mm", "pass" if ok else "fail", f"{pitch} ± {tol:g}", pitches)
+
     # 4) Fillets
     obs_fil = feat["fillet_count"]
     if expected.get("has_fillets") is True:
@@ -441,15 +489,22 @@ def evaluate_model_against_ground_truth(expected, observed):
     else:
         unverified.append("unverified_geometry_guard")
 
-    # Wall thickness reference (only checked when explicitly dimensioned on drawing; note DFM-01 measures hole-to-wall, not sheet thickness)
-    if expected.get("wall_thickness_mm") is None:
+    wall = expected.get("wall_thickness_mm")
+    gap = geom.get("dominant_plane_gap_mm")
+    if wall is None or gap is None or not math.isfinite(gap):
         unverified.append("wall_thickness_mm")
+    else:
+        ok = abs(gap - wall) <= 0.25
+        record("wall_thickness_mm", "pass" if ok else "fail", f"{wall} ± 0.25", gap,
+               note="Opposing broad planar faces, independent of hole-edge clearance")
 
     passed = [c for c in criteria if c["status"] == "pass"]
     failed = [c for c in criteria if c["status"] == "fail"]
 
     if not criteria:
         verdict = "unverified"
+    elif wall is not None and "wall_thickness_mm" in unverified:
+        verdict = "partial" if passed else "fail"
     elif len(failed) == 0:
         verdict = "match"
     elif len(passed) > 0:
@@ -461,6 +516,8 @@ def evaluate_model_against_ground_truth(expected, observed):
         f"{c['criterion']}: expected {c['expected']}, observed {c['observed']}"
         for c in failed
     ]
+    if wall is not None and "wall_thickness_mm" in unverified:
+        mismatches.append("wall_thickness_mm: reference present but opposing planes not verified")
 
     return {
         "verdict": verdict,
@@ -473,11 +530,40 @@ def evaluate_model_against_ground_truth(expected, observed):
     }
 
 
+def _hole_counts(rows):
+    """Separate exact counts, lower bounds and missing labels on completed single solids."""
+    counts = {"exact_checked": 0, "exact_passed": 0, "minimum_checked": 0, "minimum_passed": 0, "unverified": 0}
+    for row in rows:
+        obs = row["observed"]
+        if not obs.get("valid") or obs["geometry"]["solids"] != 1:
+            continue
+        criteria = {c["criterion"]: c["status"] for c in row["evaluation"].get("criteria", [])}
+        for name, key in (("hole_axes_exact", "exact"), ("hole_axes_min", "minimum")):
+            if name in criteria:
+                counts[key + "_checked"] += 1
+                counts[key + "_passed"] += int(criteria[name] == "pass")
+                break
+        else:
+            counts["unverified"] += 1
+    return counts
+
+
 def render_benchmark_markdown(results):
     """Generate BENCHMARK.md strictly from results.json."""
     summary = results["summary"]
+    counts = _hole_counts(results["models"])
     lines = [
-        "# External STEP Benchmark Report (A6)",
+        "# External STEP benchmark",
+        "",
+        "A match means all scored criteria passed. Some labels are lower bounds or exclusions. "
+        "The results do not establish manufacturing acceptance or DFM accuracy. "
+        "See [source files and reference revisions](SOURCES.md) before comparing runs.",
+        "",
+        "Run from the repository root with the verified source models in `STEP_DIR`.",
+        "",
+        "```sh",
+        f'python3 scripts/benchmark_external_step.py --input-dir "$STEP_DIR" --timeout {results["timeout_sec"]} --process {results["process"]}',
+        "```",
         "",
         f"- **Generated UTC**: `{results['generated_at']}`",
         f"- **Code HEAD SHA**: `{results.get('git_head_sha') or 'unknown'}`",
@@ -491,14 +577,20 @@ def render_benchmark_markdown(results):
         "|---|---|",
         f"| Pre-registered unique external models (denominator) | **{summary['total_registered']}** (hard geometries: {summary['hard_geometry_count']}) |",
         f"| Valid & completed FreeCAD runs | {summary['completed_valid_runs']} / {summary['total_registered']} |",
-        f"| **Exact Match (`match`)** | **{summary['exact_match_count']} / {summary['total_registered']} ({summary['exact_match_rate_pct']:.1f}%)** |",
+        f"| **All scored criteria met (`match`)** | **{summary['exact_match_count']} / {summary['total_registered']} ({summary['exact_match_rate_pct']:.1f}%)** |",
         f"| Partial Match (`partial`) | {summary['partial_count']} |",
         f"| Algorithm / Execution Failure (`fail`) | {summary['fail_count']} (timeouts: {summary['timeout_count']}, missing/sha mismatch: {summary['acquisition_error_count']}) |",
         f"| Unverified (`unverified`) | {summary['unverified_count']} |",
-        f"| Criterion-level pass rate | {summary['criteria_passed']} / {summary['criteria_checked']} ({summary['criteria_pass_rate_pct']:.1f}%) |",
-        f"| Models with genuine design DFM findings (errors/warnings, separate from algorithm failures) | {summary['models_with_design_dfm_findings']} |",
-        f"| Models with `unverified_geometry` confidence warnings (multi-solid / freeform) | {summary['models_with_unverified_geometry_warning']} |",
-        f"| Total FreeCAD analysis wall time | {summary['total_elapsed_ms']:.0f} ms |",
+        f"| Criteria passed on completed runs, excluding unverified labels | {summary['criteria_passed']} / {summary['criteria_checked']} ({summary['criteria_pass_rate_pct']:.1f}%) |",
+        f"| Models with DFM rule alerts | {summary['models_with_design_dfm_findings']} |",
+        f"| Models with structural confidence warnings | {summary['models_with_unverified_geometry_warning']} |",
+        f"| Sum of per-model elapsed times | {summary['total_elapsed_ms']:.0f} ms |",
+        "",
+        "## Hole axes on completed single solids",
+        "",
+        f"- Exact reference counts matched on {counts['exact_passed']} of {counts['exact_checked']} models.",
+        f"- Minimum counts met on {counts['minimum_passed']} of {counts['minimum_checked']} models.",
+        f"- No count reference was available for {counts['unverified']} models.",
         "",
         "## Per-Model Geometry, Feature, DFM & Ground-Truth Comparison",
         "",
@@ -519,6 +611,9 @@ def render_benchmark_markdown(results):
                 else "0"
             )
             dfm_sum = d.get("summary") or {}
+            local = f.get("component_bolt_patterns", [])
+            if local:
+                bp_str += f" global, {len(local)} component patterns"
             dfm_str = f"{d.get('score')} / E:{dfm_sum.get('errors', 0)} / W:{dfm_sum.get('warnings', 0)}"
             struct_reasons = d.get("structural_unverified_reasons") or []
             all_reasons = d.get("unverified_reasons") or []
@@ -540,9 +635,14 @@ def render_benchmark_markdown(results):
 
         crit_str = f"{ev['passed_count']}/{ev['checked_count']}"
         note_str = "; ".join(ev["mismatches"]) if ev["mismatches"] else "all checked manual criteria matched"
+        for criterion in ev.get("criteria", []):
+            if criterion["criterion"] == "wall_thickness_mm":
+                note_str += f"; planar web {criterion['observed']} mm (reference {criterion['expected']})"
+        if ev.get("unverified_criteria"):
+            note_str += "; unscored: " + ", ".join(ev["unverified_criteria"])
         lines.append(
             f"| `{row['id']}` | {row['category']}{' ★' if row['is_hard_geometry'] else ''} | {faces_s} | {solids_s} | "
-            f"{obs.get('elapsed_ms', 0):.0f} | {hole_str} | {bp_str} | {fil_s} | {ch_s} | {pt_s} | "
+            f"{obs.get('wall_clock_ms', obs.get('elapsed_ms', 0)):.0f} | {hole_str} | {bp_str} | {fil_s} | {ch_s} | {pt_s} | "
             f"{dfm_str} | {unv_str} | {crit_str} | **{ev['verdict']}** | {note_str} |"
         )
 
@@ -586,8 +686,8 @@ def render_benchmark_markdown(results):
         "## Observed Limitations & Separation of Findings (Evidence-Only)",
         "",
         "### 1. Design DFM Findings vs Confidence Warnings vs Algorithm Mismatches",
-        f"- **Genuine design / scale DFM findings** ({summary['models_with_design_dfm_findings']} models): B-Rep DFM raised DFM-01..06 errors/warnings on real geometric features (e.g., thin walls, close hole-to-edge margins, sharp internal 90° pocket corners, or cross-drilled/intersecting passages). These reflect the CAD geometry under the default `machining` profile, not crashes.",
-        f"- **Confidence / support-boundary warnings** ({summary['models_with_unverified_geometry_warning']} models): Models with multiple solids (`solids > 1`) or high freeform surface share (`BSplineSurface`) triggered `unverified_geometry` and refused a 100/100 score.",
+        f"- DFM rules raised alerts on {summary['models_with_design_dfm_findings']} models. Their individual thresholds have not been independently validated against shop measurements.",
+        f"- Structural confidence warnings on {summary['models_with_unverified_geometry_warning']} models cover assemblies, freeform surfaces or ambiguous cylinders. Missing access axes are reported separately.",
         f"- **Observed algorithm / criterion mismatches** ({summary['partial_count'] + summary['fail_count']} models with partial or failed verdicts):",
     ])
 
@@ -609,6 +709,7 @@ def summarize_observed_limitations(model_rows):
         "bolt_pattern_mismatch": [],
         "fillet_chamfer_mismatch": [],
         "part_type_mismatch": [],
+        "reference_mismatch": [],
         "multi_solid_assembly": [],
         "freeform_surfaces": [],
         "split_or_ambiguous_cylinders": [],
@@ -646,9 +747,12 @@ def summarize_observed_limitations(model_rows):
                 buckets["fillet_chamfer_mismatch"].append(detail)
             elif cname == "part_type":
                 buckets["part_type_mismatch"].append(detail)
+            else:
+                buckets["reference_mismatch"].append(detail)
 
     out = []
     specs = [
+        ("reference_mismatch", "Dimensional or confidence discrepancy", "A measured value or confidence flag differed from the reference."),
         ("execution_or_validity_failure", "Execution / STEP validity failures", "Failed to read, validate, or complete within timeout."),
         ("hole_detection_mismatch", "Hole count / coaxial grouping discrepancy", "Observed coaxial hole axis counts differed from manual drawing/FSI references (e.g., split/intersecting cross-drilled holes, countersunk/notched cutouts, or toroidal bores)."),
         ("bolt_pattern_mismatch", "Circular bolt-pattern detection discrepancy", "Circular bolt-pattern count or hole count differed from drawing ground truth (e.g., multi-axis inclined flanges, partial/occluded circles, or incidental co-radial holes)."),
@@ -726,6 +830,7 @@ def run_benchmark(input_dir, output_dir, sources_md=DEFAULT_SOURCES_MD, process=
                 )
 
         evaluation = evaluate_model_against_ground_truth(spec["expected"], observed)
+        print(f"{spec['id']}: {evaluation['verdict']} ({observed.get('elapsed_ms', 0):.0f} ms)", flush=True)
         model_rows.append({
             "id": spec["id"],
             "filename": spec["filename"],
@@ -766,10 +871,10 @@ def run_benchmark(input_dir, output_dir, sources_md=DEFAULT_SOURCES_MD, process=
         for r in model_rows
         if r["observed"].get("valid") and r["observed"]["dfm"].get("structural_unverified_geometry")
     )
-    total_ms = round(sum(float(r["observed"].get("elapsed_ms", 0.0)) for r in model_rows), 2)
+    total_ms = round(sum(float(r["observed"].get("wall_clock_ms", r["observed"].get("elapsed_ms", 0.0))) for r in model_rows), 2)
 
     results = {
-        "schema_version": "1.0",
+        "schema_version": "1.1",
         "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "git_head_sha": _current_git_sha(),
         "freecad_bin": os.path.basename(freecad_bin),
@@ -777,6 +882,7 @@ def run_benchmark(input_dir, output_dir, sources_md=DEFAULT_SOURCES_MD, process=
         "timeout_sec": timeout_sec,
         "ground_truth_sources_sha256": gt["sources_md_sha256"],
         "summary": {
+            "completed_single_solid_hole_counts": _hole_counts(model_rows),
             "total_registered": total,
             "hard_geometry_count": sum(1 for r in model_rows if r["is_hard_geometry"]),
             "completed_valid_runs": completed_valid,
@@ -882,7 +988,7 @@ def main(argv=None):
     )
     s = results["summary"]
     print(f"External STEP Benchmark complete: {s['completed_valid_runs']}/{s['total_registered']} valid")
-    print(f"  Exact match: {s['exact_match_count']}/{s['total_registered']} ({s['exact_match_rate_pct']:.1f}%)")
+    print(f"  All scored criteria met: {s['exact_match_count']}/{s['total_registered']} ({s['exact_match_rate_pct']:.1f}%)")
     print(f"  Partial: {s['partial_count']}, Fail: {s['fail_count']}, Unverified: {s['unverified_count']}")
     print(f"  Results JSON: {json_path}")
     print(f"  Markdown report: {md_path}")

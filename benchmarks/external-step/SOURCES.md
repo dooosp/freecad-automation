@@ -1,4 +1,13 @@
-# External STEP Benchmark Sources & Frozen Manual Ground Truth (A6)
+# External STEP benchmark sources and reference criteria
+
+## Reference corrections for the A7 rerun
+
+The original A6 inputs, scores and references remain in commit `3dd88b4`. The same 17 file hashes and 120-second limit apply. This is a repeat evaluation on known models. The following reference changes were made after reviewing the A6 results, before the A7 run.
+
+- CTC-03 has a rectangular pattern on its inclined flange. The six pairwise center distances measured directly on the STEP cylinders are 31.75, 38.10 and 49.595 mm, twice each. The original four-hole circular label conflicted with the rectangular exclusion below.
+- CTC-05 has ten occupied positions on a 444.5 mm pitch circle with eight ~30° intervals and two 60° intervals. Its counterbores and through holes share axes. The PCD reference comes from the STEP centers independently of the pattern detector.
+- AS1 is scored at assembly level. Hole axes are counted separately in each solid. Component-local bolt patterns are listed separately, not treated as a global assembly pattern. The original assembly limit and warning check are retained.
+- FTC-09 and FTC-11 specify the normal separation of the two largest opposing planar faces. These are sheet/web dimensions, independent of hole-to-wall clearance. The original thickness tolerances apply. A reference without a comparable measurement prevents a match.
 
 This document registers **17 unique external CAD geometries** (minimum required: 12) used to benchmark `scripts/step_feature_detector.py` and `scripts/brep_dfm.py` via `scripts/benchmark_external_step.py`.
 
@@ -84,7 +93,7 @@ curl -fSL "https://raw.githubusercontent.com/prusa3d/Original-Prusa-MINI/master/
 
 ```json
 {
-  "schema_version": "1.0",
+  "schema_version": "1.1",
   "frozen_before_engine_run": true,
   "models": [
     {
@@ -149,9 +158,9 @@ curl -fSL "https://raw.githubusercontent.com/prusa3d/Original-Prusa-MINI/master/
         "hole_axes_exact": 15,
         "hole_axes_min": 15,
         "hole_axes_tol": 0,
-        "bolt_pattern_count_exact": 1,
-        "bolt_pattern_count_min": 1,
-        "bolt_pattern_expected_holes": 4,
+        "bolt_pattern_count_exact": 0,
+        "bolt_pattern_count_min": null,
+        "bolt_pattern_expected_holes": null,
         "has_fillets": true,
         "fillets_min": 2,
         "has_chamfers": null,
@@ -160,7 +169,7 @@ curl -fSL "https://raw.githubusercontent.com/prusa3d/Original-Prusa-MINI/master/
         "wall_thickness_mm": null,
         "expected_unverified_geometry": false
       },
-      "notes": "Multi-axis bent sheet-metal bracket (inch part): 4xØ0.625 + Ø1.500 + Ø2.00 web + 4xØ0.438 side ears + Ø1.065 bore + 4-hole circular bolt pattern on inclined flange = 15 full circular hole axes (plus 2 slotted cutouts)."
+      "notes": "Multi-axis bent sheet-metal bracket (inch part): 4xØ0.625 + Ø1.500 + Ø2.00 web + 4xØ0.438 side ears + Ø1.065 bore + 4-hole rectangular pattern on inclined flange = 15 full circular hole axes (plus 2 slotted cutouts)."
     },
     {
       "id": "nist_ctc_04",
@@ -202,6 +211,7 @@ curl -fSL "https://raw.githubusercontent.com/prusa3d/Original-Prusa-MINI/master/
         "bolt_pattern_count_exact": 1,
         "bolt_pattern_count_min": 1,
         "bolt_pattern_expected_holes": 10,
+        "bolt_pattern_pcd_mm": 444.5,
         "has_fillets": true,
         "fillets_min": 2,
         "has_chamfers": null,

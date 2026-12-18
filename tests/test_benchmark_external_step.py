@@ -84,11 +84,24 @@ class TestBenchmarkExternalStep(unittest.TestCase):
                 "fillet_count": 4,
                 "chamfer_count": 0,
             },
-            "dfm": {"score": 85, "unverified_geometry": False, "unverified_reasons": []},
+            "dfm": {"success": True, "score": 85, "unverified_geometry": False, "unverified_reasons": []},
         }
         res_ok = bench.evaluate_model_against_ground_truth(expected, good_obs)
         self.assertEqual(res_ok["verdict"], "match")
         self.assertEqual(res_ok["failed_count"], 0)
+        bad_dfm = dict(good_obs, dfm={"success": False})
+        self.assertEqual(bench.evaluate_model_against_ground_truth(expected, bad_dfm)["verdict"], "fail")
+        missing = bench.evaluate_model_against_ground_truth(dict(expected, wall_thickness_mm=3), good_obs)
+        self.assertIn("wall_thickness_mm", missing["unverified_criteria"])
+        self.assertEqual(missing["verdict"], "partial")
+        web = dict(good_obs, geometry=dict(good_obs["geometry"], dominant_plane_gap_mm=3.05))
+        for target, verdict in [(3, "match"), (10000, "partial")]:
+            result = bench.evaluate_model_against_ground_truth(dict(expected, wall_thickness_mm=target), web)
+            self.assertEqual(result["verdict"], verdict)
+            self.assertNotIn("wall_thickness_mm", result["unverified_criteria"])
+        bad_pitch = bench.evaluate_model_against_ground_truth(dict(expected, bolt_pattern_pcd_mm=52), good_obs)
+        self.assertEqual(bad_pitch["verdict"], "partial")
+        self.assertEqual(bad_pitch["failed_count"], 1)
 
         partial_obs = json.loads(json.dumps(good_obs))
         partial_obs["features"]["coaxial_hole_axes"] = 3
