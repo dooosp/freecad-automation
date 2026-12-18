@@ -108,6 +108,8 @@ export const TEST_LANES = Object.freeze([
       Object.freeze({ label: 'Studio saved job identity and status', args: Object.freeze(['tests/studio-jobs-center.test.js']) }),
       Object.freeze({ label: 'Studio job bridge', args: Object.freeze(['tests/studio-job-bridge.test.js']) }),
       Object.freeze({ label: 'STEP import bootstrap contracts', args: Object.freeze(['tests/step-import-service.test.js']) }),
+      Object.freeze({ label: 'B-Rep DFM CLI', args: Object.freeze(['tests/dfm-step-cli.test.js']) }),
+      Object.freeze({ label: 'STEP revision comparison CLI', args: Object.freeze(['tests/step-compare-rev-cli.test.js']) }),
       Object.freeze({ label: 'Bootstrap import service contracts', args: Object.freeze(['tests/bootstrap-import-service.test.js']) }),
       Object.freeze({ label: 'Evidence linkage side-input contract', args: Object.freeze(['tests/evidence-linkage-side-input-contract.test.js']) }),
       Object.freeze({ label: 'Evidence graph artifact', args: Object.freeze(['tests/evidence-graph.test.js']) }),

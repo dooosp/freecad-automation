@@ -192,7 +192,8 @@ def setup_solver(doc, analysis, solver_config):
     else:
         raise ValueError(f"Unknown analysis type: {analysis_type}")
 
-    solver.GeometricalNonlinearity = "linear"
+    # FreeCAD exposes this switch as either a boolean or a legacy enumeration.
+    solver.GeometricalNonlinearity = False if isinstance(solver.GeometricalNonlinearity, bool) else "linear"
     solver.IterationsControlParameterTimeUse = False
 
     doc.recompute()

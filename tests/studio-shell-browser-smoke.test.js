@@ -2303,6 +2303,9 @@ try {
   await cdp.send('Runtime.enable');
   await cdp.send('Log.enable');
   await cdp.send('Page.enable');
+  // Artifact links can open other tabs. Keep the tested tab active for
+  // keyboard events and the dimension editor's first animation frame.
+  await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
   await cdp.send('Network.enable');
   await cdp.send('Emulation.setDeviceMetricsOverride', {
     width: 1440,
