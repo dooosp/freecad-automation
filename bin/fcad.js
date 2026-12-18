@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { createHash } from 'node:crypto';
-import { resolve, join, dirname, extname, parse, sep } from 'node:path';
+import { basename, resolve, join, dirname, extname, parse, sep } from 'node:path';
 import { existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { writeRetrofitReport } from '../src/cli/retrofit-check.js';
@@ -85,6 +85,7 @@ import {
 import {
   createDfmService,
   createCostService,
+  isBrepDfmModelPath,
   runFem as runFemService,
   runTolerance as runToleranceService,
 } from '../src/api/analysis.js';
@@ -4445,104 +4446,165 @@ async function cmdDfm(rawArgs = []) {
   let processValue = options.process === true
     ? requireOptionValue('--process', options.process, 'Allowed: machining|casting|sheet_metal|3d_printing')
     : (options.process || null);
-  const configPath = positional[0];
-  if (!configPath) {
-    console.error('Error: config file path required');
+  const profileName = options.profile === true
+    ? requireOptionValue('--profile', options.profile, 'Provide a shop profile name under configs/profiles')
+    : (options.profile || null);
+  const accessAxisRaw = options['access-axis'] === true
+    ? requireOptionValue('--access-axis', options['access-axis'], 'Expected x,y,z vector such as 0,0,1')
+    : (options['access-axis'] || null);
+  const inputArg = positional[0];
+  if (!inputArg) {
+    console.error('Error: config or CAD model file path required');
     console.error('  fcad dfm configs/examples/ks_flange.toml');
+    console.error('  fcad dfm model.step --process machining');
     process.exit(1);
   }
 
-  const absPath = resolveMaybe(configPath);
+  let accessAxis = null;
+  if (accessAxisRaw) {
+    const parts = String(accessAxisRaw).split(',').map((part) => Number(part.trim()));
+    if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n)) || Math.hypot(...parts) <= 1e-9) {
+      console.error(`Error: invalid --access-axis '${accessAxisRaw}' (expected non-zero x,y,z such as 0,0,1)`);
+      process.exit(1);
+    }
+    accessAxis = parts;
+  }
+
+  if (processValue && !VALID_DFM_PROCESSES.has(processValue)) {
+    console.error(`Error: invalid --process '${processValue}'`);
+    console.error('  Allowed: machining|casting|sheet_metal|3d_printing');
+    process.exit(1);
+  }
+
+  const absPath = resolveMaybe(inputArg);
   const manifestPath = resolveManifestOutputPath(options);
-  console.log(`Loading config: ${absPath}`);
+  const isCadModel = isBrepDfmModelPath(absPath);
+  const strict = Boolean(options.strict);
 
   let configDocument = null;
   let config = null;
   try {
-    configDocument = await loadConfigDocumentForCli(absPath);
-    config = configDocument.config;
-
-    config.manufacturing = config.manufacturing || {};
-    if (processValue) {
-      if (!VALID_DFM_PROCESSES.has(processValue)) {
-        console.error(`Error: invalid --process '${processValue}'`);
-        console.error('  Allowed: machining|casting|sheet_metal|3d_printing');
-        process.exit(1);
+    let result;
+    if (isCadModel) {
+      const targetProcess = processValue || 'machining';
+      if (!options.json) {
+        console.log(`Loading model: ${absPath}`);
+        console.log(`DFM Analysis: ${basename(absPath)} (process: ${targetProcess})\n`);
       }
-      config.manufacturing.process = processValue;
+
+      result = await runDfm({
+        freecadRoot: PROJECT_ROOT,
+        runScript: runWithCliStderr,
+        modelPath: absPath,
+        process: targetProcess,
+        profileName,
+        accessAxis,
+      });
+    } else {
+      if (!options.json) {
+        console.log(`Loading config: ${absPath}`);
+      }
+      configDocument = await loadConfigDocumentForCli(absPath);
+      config = configDocument.config;
+
+      config.manufacturing = config.manufacturing || {};
+      if (processValue) {
+        config.manufacturing.process = processValue;
+      }
+
+      const modelName = config.name || 'unnamed';
+      if (!options.json) {
+        console.log(`DFM Analysis: ${modelName} (process: ${config.manufacturing.process || 'machining'})\n`);
+      }
+
+      result = await runDfm({
+        freecadRoot: PROJECT_ROOT,
+        runScript: runWithCliStderr,
+        loadConfig: loadConfigForCli,
+        config,
+        process: config.manufacturing.process || 'machining',
+        profileName,
+        standard: config.standard,
+        accessAxis,
+      });
     }
 
-    const strict = Boolean(options.strict);
-    const modelName = config.name || 'unnamed';
-    console.log(`DFM Analysis: ${modelName} (process: ${config.manufacturing.process || 'machining'})\n`);
-
-    const result = await runDfm({
-      freecadRoot: PROJECT_ROOT,
-      runScript: runWithCliStderr,
-      loadConfig: loadConfigForCli,
-      config,
-      process: config.manufacturing.process || 'machining',
-      standard: config.standard,
-    });
-
     if (!result.success) {
-      throw new Error(result.error || 'DFM analysis failed');
+      const err = new Error(result.error || 'DFM analysis failed');
+      if (result.code) err.code = result.code;
+      throw err;
     }
 
     const { checks, summary, score } = result;
     const issues = Array.isArray(result.issues) ? result.issues : [];
 
-    console.log(`=== DFM Report (${result.process}) ===\n`);
-
-    if (checks.length === 0) {
-      console.log('  No DFM issues detected by the available checks.\n');
-    } else if (issues.length > 0) {
-      for (const issue of issues) {
-        const icon = issue.status === 'fail' ? '\x1b[31mFAIL\x1b[0m'
-          : issue.severity === 'info' ? '\x1b[36mINFO\x1b[0m'
-          : '\x1b[33mWARN\x1b[0m';
-        console.log(`  [${icon}] ${issue.rule_id} (${issue.severity}): ${issue.message}`);
-        if (
-          issue.actual_value !== null && issue.actual_value !== undefined
-          && issue.required_value !== null && issue.required_value !== undefined
-        ) {
-          const actualUnit = issue.actual_unit ? ` ${issue.actual_unit}` : '';
-          const requiredUnit = issue.required_unit ? ` ${issue.required_unit}` : '';
-          const deltaUnit = issue.actual_unit || issue.required_unit ? ` ${issue.actual_unit || issue.required_unit}` : '';
-          const deltaValue = typeof issue.delta === 'number'
-            ? issue.delta.toFixed(3).replace(/\.?0+$/, '')
-            : issue.delta;
-          console.log(`         actual=${issue.actual_value}${actualUnit}, required=${issue.required_value}${requiredUnit}, delta=${deltaValue}${deltaUnit}`);
-        }
-        if (issue.suggested_fix) {
-          console.log(`         fix: ${issue.suggested_fix}`);
-        }
-      }
-      console.log('');
+    if (options.json) {
+      console.log(JSON.stringify(result, null, 2));
     } else {
-      for (const c of checks) {
-        const icon = c.severity === 'error' ? '\x1b[31mERROR\x1b[0m'
-          : c.severity === 'warning' ? '\x1b[33mWARN \x1b[0m'
-          : '\x1b[36mINFO \x1b[0m';
-        console.log(`  [${icon}] ${c.code}: ${c.message}`);
-        if (c.recommendation) {
-          console.log(`         → ${c.recommendation}`);
-        }
+      console.log(`=== DFM Report (${result.process}) ===`);
+      if (result.analysis_engine) {
+        const sourceLabel = result.analysis_source || result.analysis_basis || 'default';
+        console.log(`DFM Engine: ${result.analysis_engine} (source: ${sourceLabel}, confidence: ${result.overall_confidence || 'standard'})`);
       }
       console.log('');
-    }
 
-    console.log(`Summary: ${summary.errors} errors, ${summary.warnings} warnings, ${summary.info} info`);
-    if (summary.severity_counts) {
-      console.log(`Severity: ${summary.severity_counts.critical || 0} critical, ${summary.severity_counts.major || 0} major, ${summary.severity_counts.minor || 0} minor, ${summary.severity_counts.info || 0} info`);
-    }
-    if (Array.isArray(summary.top_fixes) && summary.top_fixes.length > 0) {
-      console.log('Top fixes:');
-      for (const fix of summary.top_fixes) {
-        console.log(`  - ${fix.rule_id}: ${fix.suggested_fix}`);
+      if (checks.length === 0) {
+        console.log('  No DFM issues detected by the available checks.\n');
+      } else if (issues.length > 0) {
+        for (const issue of issues) {
+          const icon = issue.status === 'fail' ? '\x1b[31mFAIL\x1b[0m'
+            : issue.severity === 'info' ? '\x1b[36mINFO\x1b[0m'
+            : '\x1b[33mWARN\x1b[0m';
+          console.log(`  [${icon}] ${issue.rule_id} (${issue.severity}): ${issue.message}`);
+          if (
+            issue.actual_value !== null && issue.actual_value !== undefined
+            && issue.required_value !== null && issue.required_value !== undefined
+          ) {
+            const actualUnit = issue.actual_unit ? ` ${issue.actual_unit}` : '';
+            const requiredUnit = issue.required_unit ? ` ${issue.required_unit}` : '';
+            const deltaUnit = issue.actual_unit || issue.required_unit ? ` ${issue.actual_unit || issue.required_unit}` : '';
+            const deltaValue = typeof issue.delta === 'number'
+              ? issue.delta.toFixed(3).replace(/\.?0+$/, '')
+              : issue.delta;
+            console.log(`         actual=${issue.actual_value}${actualUnit}, required=${issue.required_value}${requiredUnit}, delta=${deltaValue}${deltaUnit}`);
+          }
+          if (issue.suggested_fix) {
+            console.log(`         fix: ${issue.suggested_fix}`);
+          }
+        }
+        console.log('');
+      } else {
+        for (const c of checks) {
+          const icon = c.severity === 'error' ? '\x1b[31mERROR\x1b[0m'
+            : c.severity === 'warning' ? '\x1b[33mWARN \x1b[0m'
+            : '\x1b[36mINFO \x1b[0m';
+          console.log(`  [${icon}] ${c.code}: ${c.message}`);
+          if (c.recommendation) {
+            console.log(`         → ${c.recommendation}`);
+          }
+        }
+        console.log('');
       }
+
+      if (Array.isArray(result.unverified_geometry) && result.unverified_geometry.length > 0) {
+        console.log('Unverified geometry:');
+        for (const item of result.unverified_geometry) {
+          console.log(`  - ${item.reason}: ${item.detail}`);
+        }
+      }
+
+      console.log(`Summary: ${summary.errors} errors, ${summary.warnings} warnings, ${summary.info} info`);
+      if (summary.severity_counts) {
+        console.log(`Severity: ${summary.severity_counts.critical || 0} critical, ${summary.severity_counts.major || 0} major, ${summary.severity_counts.minor || 0} minor, ${summary.severity_counts.info || 0} info`);
+      }
+      if (Array.isArray(summary.top_fixes) && summary.top_fixes.length > 0) {
+        console.log('Top fixes:');
+        for (const fix of summary.top_fixes) {
+          console.log(`  - ${fix.rule_id}: ${fix.suggested_fix}`);
+        }
+      }
+      console.log(`DFM Score: ${score}/100`);
     }
-    console.log(`DFM Score: ${score}/100`);
     const slotCornerRelief = issues.find((issue) => issue.evidence?.measurement === 'slot_side_relief');
 
     const emittedManifestPath = await writeStdoutCommandManifest({
@@ -4553,20 +4615,26 @@ async function cmdDfm(rawArgs = []) {
         : summary.errors > 0
           ? 'failed'
           : 'succeeded',
-      configPath: absPath,
-      configSummary: configDocument.summary,
+      configPath: isCadModel ? null : absPath,
+      configSummary: configDocument?.summary || null,
       config,
+      inputPath: isCadModel ? absPath : null,
+      inputType: isCadModel ? 'cad_model' : null,
+      inputLabel: isCadModel ? basename(absPath) : null,
       details: {
         process: result.process,
+        analysis_engine: result.analysis_engine || null,
+        analysis_source: result.analysis_source || result.analysis_basis || null,
         score,
         summary,
         check_count: checks.length,
         strict_mode: strict,
+        ...(Array.isArray(result.unverified_geometry) ? { unverified_geometry: result.unverified_geometry } : {}),
         ...(slotCornerRelief ? { slot_corner_relief: slotCornerRelief } : {}),
       },
     });
     const outputWarnings = [
-      ...(configDocument.summary?.warnings || []),
+      ...(configDocument?.summary?.warnings || []),
       ...(summary.warnings > 0 ? [`DFM produced ${summary.warnings} warning(s).`] : []),
     ];
     const outputErrors = [];
@@ -4591,7 +4659,7 @@ async function cmdDfm(rawArgs = []) {
       errors: outputErrors,
       status: outputStatus,
     });
-    if (emittedManifestPath) {
+    if (emittedManifestPath && !options.json) {
       console.log(`Manifest: ${emittedManifestPath}`);
     }
 
@@ -4604,6 +4672,7 @@ async function cmdDfm(rawArgs = []) {
     }
     return result;
   } catch (error) {
+    const formattedMessage = error?.code ? `[${error.code}] ${error.message}` : error.message;
     await emitOutputManifestSafe({
       command: 'dfm',
       commandArgs: rawArgs,
@@ -4612,10 +4681,10 @@ async function cmdDfm(rawArgs = []) {
       inputPath: absPath,
       outputs: [],
       warnings: configDocument?.summary?.warnings || [],
-      errors: [error.message],
+      errors: [formattedMessage],
       status: 'fail',
     });
-    console.error(`\nError: ${error.message}`);
+    console.error(`\nError: ${formattedMessage}`);
     process.exit(1);
   }
 }

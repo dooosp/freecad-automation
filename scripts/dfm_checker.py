@@ -2136,7 +2136,33 @@ def _build_context_checks(config, requested_process, resolved_process):
 # ---------------------------------------------------------------------------
 
 def run_dfm_check(config, *, final_shape=None):
-    """Run all DFM checks and return report dict."""
+    """Run all DFM checks and return report dict.
+
+    Prioritizes 3D B-Rep analysis when an explicit CAD file (.step/.stp/.fcstd)
+    or a valid in-memory FreeCAD solid shape is supplied (preserving the dedicated
+    slot-relief path for configs declaring `side_relief_radius_mm`).
+    """
+    if isinstance(config, str):
+        from brep_dfm import run_brep_dfm
+        return run_brep_dfm(config, {"manufacturing": {"process": "machining"}})
+
+    explicit_cad_file = config.get("file") or config.get("step_file") or config.get("model_file")
+    if explicit_cad_file:
+        from brep_dfm import run_brep_dfm
+        return run_brep_dfm(explicit_cad_file, config)
+
+    if final_shape is not None and not declared_slots(config):
+        try:
+            if (
+                not final_shape.isNull()
+                and getattr(final_shape, "Solids", None)
+                and float(final_shape.Volume) > 0.0
+            ):
+                from brep_dfm import run_brep_dfm_on_shape
+                return run_brep_dfm_on_shape(final_shape, config, analysis_source="freecad_shape")
+        except Exception:
+            pass
+
     mfg = config.get("manufacturing", {})
     requested_process = mfg.get("process", "machining")
     resolved_process = requested_process if requested_process in PROCESS_CONSTRAINTS else "machining"
@@ -2208,6 +2234,9 @@ def run_dfm_check(config, *, final_shape=None):
 
     return {
         "success": True,
+        "analysis_engine": "config_estimate",
+        "analysis_basis": "toml_config_estimation" if final_shape is None else "config_with_slot_relief_shape",
+        "geometry_verified": False if final_shape is None else "partial",
         "process": requested_process,
         "resolved_process": resolved_process,
         "material": _material_name(config),
@@ -2230,9 +2259,39 @@ def run_dfm_check(config, *, final_shape=None):
     }
 
 
+def _parse_dfm_cli_args(argv):
+    cad_file = None
+    process = None
+    access_axis = None
+    i = 0
+    while i < len(argv):
+        tok = argv[i]
+        if tok == "--process" and i + 1 < len(argv):
+            process = argv[i + 1]
+            i += 2
+            continue
+        if tok == "--access-axis" and i + 1 < len(argv):
+            access_axis = argv[i + 1]
+            i += 2
+            continue
+        if not tok.startswith("-") and cad_file is None:
+            cad_file = tok
+        i += 1
+    return cad_file, process, access_axis
+
+
 if __name__ == "__main__":
-    config = json.load(sys.stdin)
-    result = run_dfm_check(config)
+    cli_file, cli_process, cli_axis = _parse_dfm_cli_args(sys.argv[1:])
+    if cli_file:
+        cfg = {"file": cli_file, "manufacturing": {"process": cli_process or "machining"}}
+        if cli_axis:
+            cfg["manufacturing"]["access_axis"] = cli_axis
+        result = run_dfm_check(cfg)
+    else:
+        config = json.load(sys.stdin)
+        result = run_dfm_check(config)
     json.dump(result, sys.stdout, indent=2)
     sys.stdout.write("\n")
+    if not result.get("success", False):
+        sys.exit(1)
     sys.exit(0 if result["summary"]["errors"] == 0 else 1)

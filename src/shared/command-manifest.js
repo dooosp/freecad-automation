@@ -156,13 +156,17 @@ const RAW_COMMAND_MANIFEST = Object.freeze([
     helpEntries: Object.freeze([
       Object.freeze({
         usage: 'fcad dfm <config.toml|json> [--manifest-out <path>]',
-        summary: 'Run DFM manufacturability analysis',
+        summary: 'Run DFM manufacturability analysis from config',
+      }),
+      Object.freeze({
+        usage: 'fcad dfm <model.step|stp|fcstd> [--process <name>] [--access-axis <x,y,z>] [--manifest-out <path>]',
+        summary: 'Run standalone 3D B-Rep DFM analysis directly on a STEP or FCStd solid',
       }),
     ]),
     runtime: Object.freeze({
       classification: 'plain-python-node',
       requiresFreecadRuntime: false,
-      note: null,
+      note: 'Config-only mode runs in plain Python; STEP/FCStd inputs run 3D B-Rep DFM via FreeCAD when available and fail closed if the runtime or geometry is invalid.',
     }),
   }),
   Object.freeze({
