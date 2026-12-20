@@ -1,8 +1,36 @@
 # FreeCAD Automation
 
-**What needs to be checked again when a part changes?** Generate a drawing, compare it with the previous revision and give the reviewer a checklist of affected features.
+**External STEP → B-Rep features → 3D DFM → revision comparison → reinspection**
 
-부품 치수에서 3D 모델과 도면을 만들고, 이전 설계와 비교해 재검사 항목을 정리합니다. 실제 검사 결과와 설계에서 계산한 자료는 구분해 관리합니다.
+STEP 파일 두 개로 구멍의 축과 단차, 가공 여유, 설계 변경을 확인합니다. KS-GH-001의 두 번째 축은 2 mm 이동했습니다. 배수구의 가장자리 여유는 5 mm로 남아 검토가 필요합니다.
+
+[17 external parts](benchmarks/external-step/BENCHMARK.md) · [Source revisions](benchmarks/external-step/SOURCES.md) · [KS-GH-001 inputs](https://github.com/dooosp/dooosp.github.io/raw/2a008ca67345c60a5be402cb3f0cea77943caa7a/evidence/gear/ks-gh-001.zip) · [Installation](#installation)
+
+Run `npm ci` and configure [FreeCAD](#installation) with a working command-line runtime. Extract the KS inputs in a temporary directory and copy the two STEP files into `output/ks-gh-001/rev_a/` and `rev_b/` as laid out in the archive. Use the commands below from this repository. The example DFM check intentionally exits 1 for the unresolved drain clearance. Run the comparison even when this check flags the part.
+
+```sh
+base=output/ks-gh-001
+node bin/fcad.js dfm "$base/rev_b/KS-GH-001.step" --process machining
+node bin/fcad.js compare-rev --baseline-step "$base/rev_a/KS-GH-001.step" \
+  --candidate-step "$base/rev_b/KS-GH-001.step" \
+  --out "$base/direct-ab.json" --impact-out "$base/direct-ab-impact.json"
+```
+
+## What the geometry checks found
+
+| External STEP models | All scored criteria met | Partial | Failed | Unverified |
+| --- | --- | --- | --- | --- |
+| 17 of 17 ran | 14 (82.4%) | 3 | 0 | 0 |
+
+The [benchmark](benchmarks/external-step/BENCHMARK.md) includes minimum-count labels and exclusions. NIST CTC 02 returned one four-hole pattern and missed the expected eight-hole pattern. NIST FTC 09 flagged ambiguous cylinders. The Prusa spur gear exposed a hole-count discrepancy. Sixteen models raised at least one DFM alert. Matching a reference label does not certify a part for production.
+
+### KS-GH-001 engineering notes
+
+1. The [original cutting tools](https://github.com/dooosp/dooosp.github.io/blob/2a008ca67345c60a5be402cb3f0cea77943caa7a/evidence/commands.log) extend beyond the 80 mm stock. Counting all 90 mm overstated drilling depth.
+2. Intersect the cutter with the body and subtract overlapping larger coaxial cuts once. [Counterbore and plain-plate controls](tests/test_dfm_effective_depth.py) cover both cases.
+3. Four Ø11 mounting holes have 70 mm of narrow bore (6.4×D). The Ø10 drain spans 80 mm (8.0×D). The STEP and configuration checks agree. [B-Rep checks](tests/test_brep_dfm.py)
+4. The drain leaves 5 mm against a 10 mm minimum. DFM-02 stays open pending an engineering decision.
+5. [STEP comparison](tests/test_step_diff.py) locates the 60 → 62 mm center-distance change. Check spacing again. The drawing also tightens the Ø60 seat tolerance, which requires separate reinspection. Geometry alone cannot authorize either disposition.
 
 [Bracket case study](./docs/portfolio/quality-pass-bracket-software-demo-case.md) · [설계와 이미지 검토 시연](./docs/vision-inspection.ko.md) · [Technical workflows](./docs/product-workflows.md)
 
@@ -241,24 +269,9 @@ This repository can also be presented as a DELMIA-adjacent manufacturing DX port
 
 The intent is to show how the repo's existing review, process-planning, line-planning, quality-linkage, and readiness artifacts can be reframed for manufacturing DX conversations without overclaiming product integration.
 
-## Codex Multi-Agent Prompt Workflow
+### Maintainer references
 
-If you want Codex to drive the legacy CAD and drawing pipeline as a small orchestrated agent team, use:
-
-- [Workflow guide](./docs/codex-multi-agent-workflow.md)
-- [Prompt pack](./prompts/multi-agent/)
-- [Starter generated config](./configs/generated/cnc_motor_mount_bracket.toml)
-
-Recommended stable starting flow:
-
-```bash
-fcad create configs/generated/cnc_motor_mount_bracket.toml
-fcad draw configs/generated/cnc_motor_mount_bracket.toml --bom
-fcad dfm configs/generated/cnc_motor_mount_bracket.toml --strict
-fcad tolerance configs/generated/cnc_motor_mount_bracket.toml --recommend
-```
-
-This keeps Codex focused on the existing `config -> create -> draw -> dfm -> tolerance/report` loop without changing the repository runtime model.
+[Workflow guide](./docs/codex-multi-agent-workflow.md) · [Prompt pack](./prompts/multi-agent/) · [Starter configuration](./configs/generated/cnc_motor_mount_bracket.toml)
 
 </details>
 
