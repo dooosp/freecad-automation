@@ -3,6 +3,45 @@ import { basename, extname, resolve, sep } from 'node:path';
 
 const STEP_IMPORT_EXTENSIONS = new Set(['.step', '.stp']);
 export const SUPPORTED_IMPORT_EXTENSIONS = new Set(['.step', '.stp', '.fcstd']);
+export const INVALID_STEP_GEOMETRY_CODE = 'INVALID_STEP_GEOMETRY';
+export const FREECAD_RUNTIME_UNAVAILABLE_CODE = 'FREECAD_RUNTIME_UNAVAILABLE';
+
+function extractErrorCode(errorOrPayload) {
+  if (!errorOrPayload || typeof errorOrPayload !== 'object') return null;
+  if (typeof errorOrPayload.code === 'string' && errorOrPayload.code.trim()) {
+    return errorOrPayload.code.trim();
+  }
+  if (typeof errorOrPayload.scriptError?.code === 'string' && errorOrPayload.scriptError.code.trim()) {
+    return errorOrPayload.scriptError.code.trim();
+  }
+  return null;
+}
+
+function isInvalidStepGeometryError(errorOrPayload) {
+  return extractErrorCode(errorOrPayload) === INVALID_STEP_GEOMETRY_CODE;
+}
+
+function createInvalidStepGeometryError(source, modelFilePath) {
+  const payload = isPlainObject(source?.scriptError)
+    ? source.scriptError
+    : isPlainObject(source) && source.success === false
+      ? source
+      : null;
+  const message = payload?.error || source?.message || `Invalid STEP geometry: ${modelFilePath}`;
+  const err = new Error(String(message));
+  err.name = 'InvalidStepGeometryError';
+  err.code = INVALID_STEP_GEOMETRY_CODE;
+  err.source_step = modelFilePath;
+  if (payload?.details !== undefined) {
+    err.details = payload.details;
+  } else if (source?.details !== undefined) {
+    err.details = source.details;
+  }
+  if (payload) {
+    err.scriptError = payload;
+  }
+  return err;
+}
 
 function isPathInside(baseDir, targetPath) {
   const base = resolve(baseDir);
@@ -171,6 +210,7 @@ function buildImportDiagnostics(raw = {}, modelFilePath, {
     conditions,
     fail_closed: conditions.unsupported_import || conditions.unstable_import || conditions.empty_import,
     fallback_used: fallback,
+    geometry_detection_succeeded: !fallback && raw?.success !== false,
     warnings,
     confidence: {
       level: confidenceLevel,
@@ -398,8 +438,22 @@ export async function analyzeStep(freecadRoot, runScript, modelFilePath) {
 
   try {
     const result = await runScript('step_feature_detector.py', { file: modelFilePath }, { timeout: 120_000 });
+    if (result && result.success === false) {
+      if (isInvalidStepGeometryError(result)) {
+        throw createInvalidStepGeometryError(result, modelFilePath);
+      }
+      const err = new Error(result.error || 'step_feature_detector.py reported failure');
+      const code = extractErrorCode(result);
+      if (code) err.code = code;
+      if (result.details !== undefined) err.details = result.details;
+      err.scriptError = result;
+      throw err;
+    }
     return normalizeAnalysis(result, modelFilePath, { format: 'step' });
   } catch (primaryErr) {
+    if (isInvalidStepGeometryError(primaryErr)) {
+      throw createInvalidStepGeometryError(primaryErr, modelFilePath);
+    }
     try {
       const inspected = await runScript('inspect_model.py', { file: modelFilePath }, { timeout: 60_000 });
       const model = inspected?.model || {};

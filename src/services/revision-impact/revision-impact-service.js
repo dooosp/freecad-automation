@@ -3094,3 +3094,577 @@ export async function createRevisionImpactReportFromPaths(options = {}) {
   });
   return { report, baseline, candidate };
 }
+
+const STEP_PORTABLE_REF_PATTERN = /^(?!\/)(?![A-Za-z]:[\\/])(?!~)(?!.*(?:^|\/)\.\.(?:\/|$))(?!.*[\\\u0000-\u001F\u007F])(?!.*:\/\/)[A-Za-z0-9][A-Za-z0-9._@+\-/]*$/;
+const STEP_NON_PUBLIC_PREFIX = /^(?:local|output|tmp)(?:\/|$)/i;
+const STEP_ENTITY_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:@+-]*$/;
+const STEP_SHA256_PATTERN = /^[a-f0-9]{64}$/;
+const STEP_REQUIRED_EVIDENCE_FIELDS = Object.freeze([
+  'inspector_reference',
+  'measured_unit',
+  'measured_value',
+  'method_used',
+  'result',
+  'reviewer_reference',
+  'source_file_sha256',
+]);
+
+function normalizeStepPortableRef(ref, fallback) {
+  const text = textOrNull(ref);
+  if (text && STEP_PORTABLE_REF_PATTERN.test(text) && !STEP_NON_PUBLIC_PREFIX.test(text)) {
+    return text;
+  }
+  return fallback;
+}
+
+function normalizeStepEntityId(value, fallback) {
+  const text = textOrNull(value);
+  if (text && STEP_ENTITY_ID_PATTERN.test(text)) return text;
+  return fallback;
+}
+
+function assertValidSha256(value, label) {
+  if (typeof value !== 'string' || !STEP_SHA256_PATTERN.test(value)) {
+    throw serviceError('invalid_step_sha256', `${label} must be a 64-character lowercase hex SHA-256 digest`);
+  }
+  return value;
+}
+
+function stepEventSuggestedMethod(category) {
+  if (category === 'bore_center_distance') return 'CMM coordinate bore-axis distance measurement (advisory; authoritative method requires drawing)';
+  if (category === 'hole_position_changed' || category === 'boss_position_changed') return 'CMM true-position or axis coordinate check (advisory; authoritative method requires drawing)';
+  if (category === 'hole_diameter_changed' || category === 'boss_diameter_changed') return 'Calibrated bore gage or CMM cylinder diameter check (advisory; authoritative method requires drawing)';
+  if (category === 'hole_depth_changed' || category === 'boss_depth_changed') return 'Depth micrometer or CMM axial depth check (advisory; authoritative method requires drawing)';
+  if (category === 'bolt_pattern_changed') return 'CMM bolt-circle PCD and hole-pattern coordinate check (advisory; authoritative method requires drawing)';
+  return 'CMM / dimensional verification (advisory; authoritative method requires drawing)';
+}
+
+/**
+ * Build a schema-validated revision_impact_report directly from a 3D B-Rep
+ * step_diff.py payload without relying on review-pack JSON, TOML, or drawings.
+ *
+ * Pure STEP geometry lacks authoritative part/revision identity, tolerances,
+ * and datum definitions, so approval and release remain fail-closed blocked
+ * unless complete identity is explicitly bound and no indeterminate changes remain.
+ */
+export function buildStepRevisionImpactReport({
+  stepDiff,
+  baselineStepRef = 'step-input/baseline.step',
+  candidateStepRef = 'step-input/candidate.step',
+  baselineStepSha256,
+  candidateStepSha256,
+  identity = null,
+  generatedAt = new Date().toISOString(),
+} = {}) {
+  if (!stepDiff || typeof stepDiff !== 'object' || stepDiff.success !== true) {
+    throw serviceError('invalid_step_diff', 'buildStepRevisionImpactReport requires a successful step_diff result');
+  }
+  const baseSha = assertValidSha256(baselineStepSha256, 'baselineStepSha256');
+  const candSha = assertValidSha256(candidateStepSha256, 'candidateStepSha256');
+  const baseRef = normalizeStepPortableRef(baselineStepRef, 'step-input/baseline.step');
+  const candRef = normalizeStepPortableRef(candidateStepRef, 'step-input/candidate.step');
+
+  const baseId = asObject(identity?.baseline);
+  const candId = asObject(identity?.candidate);
+  const baselineIdentity = {
+    package_slug: textOrNull(baseId.package_slug),
+    part_id: textOrNull(baseId.part_id),
+    revision: textOrNull(baseId.revision),
+    artifact_refs: [baseRef],
+    source_hashes: { step: baseSha },
+  };
+  const candidateIdentity = {
+    package_slug: textOrNull(candId.package_slug),
+    part_id: textOrNull(candId.part_id),
+    revision: textOrNull(candId.revision),
+    artifact_refs: [candRef],
+    source_hashes: { step: candSha },
+  };
+
+  const identityMissing = [
+    baselineIdentity.package_slug,
+    baselineIdentity.part_id,
+    baselineIdentity.revision,
+    candidateIdentity.package_slug,
+    candidateIdentity.part_id,
+    candidateIdentity.revision,
+  ].some((value) => value === null);
+
+  const changes = [];
+  const entityMeta = new Map();
+
+  const pushChange = ({
+    basisKey,
+    changeType,
+    affectedEntityId,
+    beforeValue,
+    afterValue,
+    unit,
+    determinability,
+    rationale,
+    severity,
+    requiredAction,
+    meta = null,
+  }) => {
+    if (canonicalizeRevisionImpactJson(beforeValue) === canonicalizeRevisionImpactJson(afterValue)) {
+      return;
+    }
+    const changeId = buildRevisionImpactStableId('chg', {
+      source: 'step_brep_diff',
+      basis_key: basisKey,
+      change_type: changeType,
+      affected_entity_id: affectedEntityId,
+      before_value: beforeValue,
+      after_value: afterValue,
+      baseline_sha256: baseSha,
+      candidate_sha256: candSha,
+    });
+    if (changes.some((entry) => entry.change_id === changeId)) return;
+    const change = {
+      change_id: changeId,
+      change_type: changeType,
+      affected_entity_id: affectedEntityId,
+      baseline_source_ref: baseRef,
+      candidate_source_ref: candRef,
+      before_value: beforeValue,
+      after_value: afterValue,
+      unit,
+      determinability,
+      rationale,
+      severity,
+      required_action: requiredAction,
+      source_hashes: { baseline: baseSha, candidate: candSha },
+    };
+    changes.push(change);
+
+    if (affectedEntityId) {
+      const existing = entityMeta.get(affectedEntityId) || {
+        changeIds: [],
+        determinedReinspect: false,
+        unableToDetermine: false,
+        nominalValue: null,
+        category: meta?.category || changeType,
+        scopeText: meta?.scopeText || rationale,
+        reasons: [],
+      };
+      existing.changeIds.push(changeId);
+      if (determinability === 'unable_to_determine') existing.unableToDetermine = true;
+      if (determinability === 'determined' && requiredAction === 'reinspect') existing.determinedReinspect = true;
+      if (existing.nominalValue === null && typeof meta?.nominalValue === 'number' && Number.isFinite(meta.nominalValue)) {
+        existing.nominalValue = meta.nominalValue;
+      }
+      if (meta?.category) existing.category = meta.category;
+      if (meta?.scopeText) existing.scopeText = meta.scopeText;
+      existing.reasons.push(rationale);
+      entityMeta.set(affectedEntityId, existing);
+    }
+  };
+
+  if (identityMissing) {
+    pushChange({
+      basisKey: 'unresolved_step_identity',
+      changeType: 'unresolved_identity_change',
+      affectedEntityId: null,
+      beforeValue: {
+        identity_state: 'missing_from_step_geometry',
+        source_sha256: baseSha,
+      },
+      afterValue: {
+        identity_state: 'unresolved_requires_authoritative_package_and_revision',
+        source_sha256: candSha,
+      },
+      unit: null,
+      determinability: 'unable_to_determine',
+      rationale: 'Pure STEP geometry does not carry authoritative package, part, revision, tolerance, or datum records; human identity binding is required before inspection authorization or release.',
+      severity: 'blocking',
+      requiredAction: 'resolve_identity_or_inputs',
+    });
+  }
+
+  if (stepDiff.coordinate_frame_check?.status === 'ambiguous') {
+    pushChange({
+      basisKey: 'coordinate_frame_ambiguous',
+      changeType: 'geometry_feature_modified',
+      affectedEntityId: 'geom:coordinate_frame',
+      beforeValue: {
+        frame_status: 'baseline_frame',
+        bbox_center_mm: stepDiff.baseline?.bounding_box?.center ?? null,
+      },
+      afterValue: {
+        frame_status: 'ambiguous_candidate_frame',
+        bbox_center_mm: stepDiff.candidate?.bounding_box?.center ?? null,
+        bbox_center_shift_mm: stepDiff.coordinate_frame_check.bbox_center_shift_mm ?? null,
+        principal_axis_rotation_deg: stepDiff.coordinate_frame_check.principal_axis_rotation_deg ?? null,
+      },
+      unit: 'mm',
+      determinability: 'unable_to_determine',
+      rationale: 'Candidate STEP coordinate frame appears shifted or rotated relative to baseline without auto-alignment; manual datum and frame review is required.',
+      severity: 'high',
+      requiredAction: 'human_review',
+      meta: {
+        category: 'coordinate_frame',
+        scopeText: 'Verify coordinate frame and datum alignment between baseline and candidate STEP files.',
+      },
+    });
+  }
+
+  // Primary parallel bore center distance changes (signed delta preserved; no tolerances invented)
+  for (const cd of asArray(stepDiff.center_distance_changes)) {
+    if (!cd?.is_primary_bore_pair) continue;
+    const entityId = normalizeStepEntityId(cd.pair_id, 'geom:axis_pair_primary');
+    const signedDelta = Number(cd.delta_mm);
+    const deltaLabel = `${signedDelta >= 0 ? '+' : ''}${signedDelta} mm`;
+    pushChange({
+      basisKey: `center_distance:${entityId}`,
+      changeType: 'nominal_dimension_change',
+      affectedEntityId: entityId,
+      beforeValue: Number(cd.before_distance_mm),
+      afterValue: Number(cd.after_distance_mm),
+      unit: 'mm',
+      determinability: 'determined',
+      rationale: `Parallel bore center distance between ${cd.axis_a_id} and ${cd.axis_b_id} changed from ${cd.before_distance_mm} mm to ${cd.after_distance_mm} mm (signed delta ${deltaLabel}); tolerance and datum authority remain unresolved in STEP-only comparison.`,
+      severity: 'high',
+      requiredAction: 'reinspect',
+      meta: {
+        category: 'bore_center_distance',
+        nominalValue: Number(cd.after_distance_mm),
+        scopeText: `Verify inter-axis center distance between ${cd.axis_a_id} and ${cd.axis_b_id} (nominal ${cd.after_distance_mm} mm) once authoritative tolerances and datums are bound.`,
+      },
+    });
+  }
+
+  // Feature-level B-Rep diff events
+  for (const [idx, ev] of asArray(stepDiff.events).entries()) {
+    const etype = ev?.event_type;
+    const entityId = normalizeStepEntityId(ev?.feature_id, `geom:event_${idx + 1}`);
+    if (etype === 'hole_position_changed' || etype === 'boss_position_changed') {
+      const axialMoves = asArray(ev.axial_moves);
+      const movement = axialMoves.length
+        ? 'axial placement and opening side'
+        : 'lateral position';
+      pushChange({
+        basisKey: `${etype}:${entityId}`,
+        changeType: 'geometry_feature_modified',
+        affectedEntityId: entityId,
+        beforeValue: {
+          axis_anchor_mm: ev.before_axis_anchor ?? ev.before_center ?? null,
+          center_mm: ev.before_center ?? null,
+        },
+        afterValue: {
+          axis_anchor_mm: ev.after_axis_anchor ?? ev.after_center ?? null,
+          center_mm: ev.after_center ?? null,
+          center_delta_mm: ev.center_delta_mm ?? null,
+          displacement_vector_mm: ev.displacement_vector_mm ?? null,
+          ...(axialMoves.length ? { axial_moves: axialMoves } : {}),
+          coaxial_segment_count: asArray(ev.coaxial_segments).length,
+        },
+        unit: 'mm',
+        determinability: 'determined',
+        rationale: `Check ${movement} of ${entityId} after a 3D shift of ${ev.center_delta_mm} mm. STEP geometry alone cannot establish tolerance or datum authority.`,
+        severity: 'high',
+        requiredAction: 'reinspect',
+        meta: {
+          category: etype,
+          scopeText: `Verify ${movement} of ${entityId} after a 3D shift of ${ev.center_delta_mm} mm.`,
+        },
+      });
+    } else if (etype === 'hole_diameter_changed' || etype === 'boss_diameter_changed') {
+      pushChange({
+        basisKey: `${etype}:${entityId}`,
+        changeType: 'nominal_dimension_change',
+        affectedEntityId: entityId,
+        beforeValue: Number(ev.before_diameter_mm),
+        afterValue: Number(ev.after_diameter_mm),
+        unit: 'mm',
+        determinability: 'determined',
+        rationale: `Feature ${entityId} diameter changed from ${ev.before_diameter_mm} mm to ${ev.after_diameter_mm} mm (delta ${ev.delta_diameter_mm} mm); authoritative tolerance remains unresolved in STEP-only comparison.`,
+        severity: 'high',
+        requiredAction: 'reinspect',
+        meta: {
+          category: etype,
+          nominalValue: Number(ev.after_diameter_mm),
+          scopeText: `Verify diameter of ${entityId} (nominal ${ev.after_diameter_mm} mm).`,
+        },
+      });
+    } else if (etype === 'hole_depth_changed' || etype === 'boss_depth_changed') {
+      pushChange({
+        basisKey: `${etype}:${entityId}`,
+        changeType: 'nominal_dimension_change',
+        affectedEntityId: entityId,
+        beforeValue: Number(ev.before_depth_mm),
+        afterValue: Number(ev.after_depth_mm),
+        unit: 'mm',
+        determinability: 'determined',
+        rationale: `Feature ${entityId} axial depth changed from ${ev.before_depth_mm} mm to ${ev.after_depth_mm} mm (delta ${ev.delta_depth_mm} mm); authoritative tolerance remains unresolved in STEP-only comparison.`,
+        severity: 'medium',
+        requiredAction: 'reinspect',
+        meta: {
+          category: etype,
+          nominalValue: Number(ev.after_depth_mm),
+          scopeText: `Verify axial depth of ${entityId} (nominal ${ev.after_depth_mm} mm).`,
+        },
+      });
+    } else if (etype === 'hole_added' || etype === 'boss_added') {
+      pushChange({
+        basisKey: `${etype}:${entityId}`,
+        changeType: 'geometry_feature_added',
+        affectedEntityId: entityId,
+        beforeValue: { present: false },
+        afterValue: {
+          present: true,
+          diameter_mm: ev.after_diameter_mm ?? null,
+          depth_mm: ev.after_depth_mm ?? null,
+          center_mm: ev.after_center ?? null,
+        },
+        unit: 'mm',
+        determinability: 'determined',
+        rationale: `Added cylindrical feature ${entityId} (diameter ${ev.after_diameter_mm} mm, depth ${ev.after_depth_mm} mm) detected in candidate STEP.`,
+        severity: 'high',
+        requiredAction: 'reinspect',
+        meta: {
+          category: etype,
+          nominalValue: typeof ev.after_diameter_mm === 'number' ? ev.after_diameter_mm : null,
+          scopeText: `Verify newly added feature ${entityId} location, diameter, and depth.`,
+        },
+      });
+    } else if (etype === 'hole_removed' || etype === 'boss_removed') {
+      pushChange({
+        basisKey: `${etype}:${entityId}`,
+        changeType: 'geometry_feature_removed',
+        affectedEntityId: entityId,
+        beforeValue: {
+          present: true,
+          diameter_mm: ev.before_diameter_mm ?? null,
+          depth_mm: ev.before_depth_mm ?? null,
+          center_mm: ev.before_center ?? null,
+        },
+        afterValue: { present: false },
+        unit: 'mm',
+        determinability: 'determined',
+        rationale: `Removed cylindrical feature ${entityId} (previously diameter ${ev.before_diameter_mm} mm, depth ${ev.before_depth_mm} mm) in candidate STEP.`,
+        severity: 'high',
+        requiredAction: 'reinspect',
+        meta: {
+          category: etype,
+          scopeText: `Verify removal of feature ${entityId} and confirm updated inspection scope.`,
+        },
+      });
+    } else if (etype === 'bolt_pattern_changed') {
+      pushChange({
+        basisKey: `${etype}:${entityId}`,
+        changeType: 'geometry_feature_modified',
+        affectedEntityId: entityId,
+        beforeValue: {
+          pcd_mm: ev.before_pcd_mm ?? null,
+          count: ev.before_count ?? 0,
+          hole_diameter_mm: ev.before_hole_diameter_mm ?? null,
+          center_mm: ev.before_center ?? null,
+        },
+        afterValue: {
+          pcd_mm: ev.after_pcd_mm ?? null,
+          count: ev.after_count ?? 0,
+          hole_diameter_mm: ev.after_hole_diameter_mm ?? null,
+          center_mm: ev.after_center ?? null,
+        },
+        unit: 'mm',
+        determinability: 'determined',
+        rationale: `Bolt pattern ${entityId} changed (PCD ${ev.before_pcd_mm ?? 'none'} -> ${ev.after_pcd_mm ?? 'none'} mm, count ${ev.before_count ?? 0} -> ${ev.after_count ?? 0}); authoritative tolerances remain unresolved.`,
+        severity: 'high',
+        requiredAction: 'reinspect',
+        meta: {
+          category: etype,
+          nominalValue: typeof ev.after_pcd_mm === 'number' ? ev.after_pcd_mm : null,
+          scopeText: `Verify bolt circle ${entityId} PCD, hole count, and angular hole pattern.`,
+        },
+      });
+    } else if (etype === 'unclassified_geometry_change') {
+      // The planar change is measurable even if the pocket/profile causing
+      // it is unknown. Retain the unresolved residual and its release block.
+      const planes = asArray(ev.plane_area_changes);
+      if (planes.length) {
+        const areas = (field) => planes.map((p) => ({
+          normal: [...p.normal], offset_mm: p.offset_mm, trimmed_area_mm2: p[field],
+        }));
+        pushChange({
+          basisKey: `planar_areas:${entityId}`,
+          changeType: 'geometry_feature_modified',
+          affectedEntityId: 'geom:planar_areas',
+          beforeValue: areas('before_mm2'),
+          afterValue: areas('after_mm2'),
+          unit: 'mm2',
+          determinability: 'determined',
+          rationale: `The non-circular trimmed area changed on ${planes.length} supporting planes.`,
+          severity: 'high',
+          requiredAction: 'reinspect',
+          meta: {
+            category: 'plane_area_changed',
+            scopeText: 'Reinspect changed planar boundaries and pocket depths against the authorized drawing.',
+          },
+        });
+      }
+      pushChange({
+        basisKey: `${etype}:${entityId}`,
+        changeType: 'geometry_feature_modified',
+        affectedEntityId: entityId,
+        beforeValue: {
+          residual_state: 'baseline_geometry',
+          volume_mm3: stepDiff.baseline?.volume_mm3 ?? null,
+          face_count: stepDiff.baseline?.face_count ?? null,
+        },
+        afterValue: {
+          residual_state: 'unclassified_residual_change',
+          volume_mm3: stepDiff.candidate?.volume_mm3 ?? null,
+          face_count: stepDiff.candidate?.face_count ?? null,
+          residual_volume_delta_mm3: ev.residual_volume_delta_mm3 ?? null,
+          surface_area_delta_mm2: ev.surface_area_delta_mm2 ?? null,
+          changed_plane_area_count: ev.changed_plane_area_count ?? null,
+          reasons: asArray(ev.reasons),
+        },
+        unit: 'mm3',
+        determinability: 'unable_to_determine',
+        rationale: `Unclassified residual B-Rep geometry change remained beyond classified cylindrical features (${asArray(ev.reasons).join(' ')}); manual engineering review is required.`,
+        severity: 'high',
+        requiredAction: 'human_review',
+        meta: {
+          category: etype,
+          scopeText: 'Review unclassified residual B-Rep geometry change (pockets, profiles, outer envelope, or blends) via 3D CAD overlay and CMM/optical scan.',
+        },
+      });
+    }
+  }
+
+  changes.sort((left, right) => compareCodePoints(left.change_id, right.change_id));
+
+  const assessments = [];
+  const reinspectionItems = [];
+  const sharedSourceRefs = uniqueSorted([baseRef, candRef]);
+
+  for (const [entityId, meta] of [...entityMeta.entries()].sort((a, b) => compareCodePoints(a[0], b[0]))) {
+    const relatedChangeIds = uniqueSorted(meta.changeIds);
+    const applicabilityStatus = meta.unableToDetermine && !meta.determinedReinspect
+      ? 'unable_to_determine'
+      : 'reinspection_required';
+    const assessmentId = buildRevisionImpactStableId('asm', {
+      source: 'step_brep_diff',
+      entity_id: entityId,
+      related_change_ids: relatedChangeIds,
+      applicability_status: applicabilityStatus,
+    });
+    const actionText = applicabilityStatus === 'unable_to_determine'
+      ? `Manual engineering review required for ${entityId}; bind authoritative package identity, tolerances, and inspection scope before execution.`
+      : `Schedule dimensional reinspection candidate for ${entityId} after authoritative part identity, revision, tolerance, and datum binding.`;
+
+    assessments.push({
+      assessment_id: assessmentId,
+      evidence_or_characteristic_id: entityId,
+      source_envelope_or_receipt_ref: null,
+      baseline_package_revision: baselineIdentity.revision,
+      candidate_package_revision: candidateIdentity.revision,
+      related_change_ids: [...relatedChangeIds],
+      applicability_status: applicabilityStatus,
+      rationale: `${meta.reasons.join(' ')} Pure STEP comparison carries no authoritative evidence linkage or tolerance records.`,
+      reinspection_action: actionText,
+      human_decision_required: true,
+      authoritative_evidence_state_changed: false,
+    });
+
+    if (applicabilityStatus === 'reinspection_required') {
+      const planItemId = buildRevisionImpactStableId('rpi', {
+        source: 'step_brep_diff',
+        entity_id: entityId,
+        related_change_ids: relatedChangeIds,
+        candidate_revision: candidateIdentity.revision,
+      });
+      reinspectionItems.push({
+        plan_item_id: planItemId,
+        package_slug: candidateIdentity.package_slug,
+        candidate_revision: candidateIdentity.revision,
+        affected_entity_id: entityId,
+        related_change_ids: [...relatedChangeIds],
+        nominal_value: meta.nominalValue,
+        tolerance: null,
+        specification_ref: null,
+        recommended_inspection_scope: meta.scopeText,
+        suggested_method: stepEventSuggestedMethod(meta.category),
+        required_evidence_fields: [...STEP_REQUIRED_EVIDENCE_FIELDS],
+        reason: `${meta.reasons.join(' ')} Approval and auto-pass remain blocked until authoritative part/revision identity and tolerances are supplied.`,
+        source_artifact_refs: [...sharedSourceRefs],
+        human_reviewer_required: true,
+        attachment_authorization_required: true,
+        readiness_regeneration_required_later: true,
+        execution_status: 'not_started',
+      });
+    }
+  }
+
+  assessments.sort((left, right) => compareCodePoints(left.assessment_id, right.assessment_id));
+  reinspectionItems.sort((left, right) => compareCodePoints(left.plan_item_id, right.plan_item_id));
+
+  const materialChangeCount = changes
+    .filter((change) => !['metadata_change', 'revision_identity_change'].includes(change.change_type))
+    .length;
+  const reviewRequiredCount = changes
+    .filter((change) => change.required_action === 'human_review')
+    .length
+    + assessments.filter((assessment) => ['review_required', 'potentially_stale'].includes(assessment.applicability_status)).length;
+  const reinspectionRequiredCount = reinspectionItems.length;
+  const unableToDetermineCount = changes
+    .filter((change) => change.determinability === 'unable_to_determine')
+    .length
+    + assessments.filter((assessment) => assessment.applicability_status === 'unable_to_determine').length;
+  const hasBlockingChange = changes.some((change) => change.severity === 'blocking');
+
+  let decision;
+  let planStatus;
+  if (identityMissing || unableToDetermineCount > 0 || hasBlockingChange) {
+    decision = 'blocked_insufficient_identity_or_inputs';
+    planStatus = 'blocked';
+  } else if (reinspectionRequiredCount > 0) {
+    decision = 'reinspection_required';
+    planStatus = 'planned';
+  } else if (reviewRequiredCount > 0) {
+    decision = 'review_required';
+    planStatus = 'review_required';
+  } else {
+    decision = 'no_material_change';
+    planStatus = 'not_required';
+  }
+
+  const report = {
+    artifact_type: 'revision_impact_report',
+    schema_version: REVISION_IMPACT_SCHEMA_VERSION,
+    generated_at: generatedAt,
+    baseline: baselineIdentity,
+    candidate: candidateIdentity,
+    summary: {
+      decision,
+      material_change_count: materialChangeCount,
+      review_required_count: reviewRequiredCount,
+      reinspection_required_count: reinspectionRequiredCount,
+      unable_to_determine_count: unableToDetermineCount,
+      readiness_review_required: decision !== 'no_material_change',
+    },
+    changes,
+    evidence_applicability: {
+      assessments,
+      authoritative_evidence_state_changed: false,
+    },
+    reinspection_plan: {
+      status: planStatus,
+      items: reinspectionItems,
+      human_authorization_required: true,
+    },
+    boundaries: {
+      generated_review_artifact: true,
+      inspection_evidence_attached: false,
+      existing_evidence_mutated: false,
+      evidence_superseded: false,
+      readiness_regenerated: false,
+      canonical_artifacts_mutated: false,
+      release_published: false,
+      measured_values_generated: false,
+    },
+  };
+
+  return assertValidRevisionImpactReport(report, { context: 'STEP B-Rep revision impact builder' });
+}

@@ -298,6 +298,254 @@ export function buildInspectionPlan({
   });
 }
 
+/**
+ * Build a delta inspection_plan directly from a STEP-backed revision_impact_report
+ * when no review-pack JSON is present.
+ *
+ * Geometry-detected changes are linked into checksheet items, while approval and
+ * execution release remain blocked whenever package/revision identity, tolerances,
+ * or specification references are unresolved.
+ */
+export function buildInspectionPlanFromStepImpact({
+  revisionImpact,
+  impactPath = 'step-input/step-impact.json',
+  impactSha256 = null,
+  generatedAt = new Date().toISOString(),
+} = {}) {
+  if (revisionImpact?.artifact_type !== 'revision_impact_report') {
+    throw new Error('buildInspectionPlanFromStepImpact requires a revision_impact_report');
+  }
+  const normalizedImpactPath = typeof impactPath === 'string' && impactPath.trim() && !isAbsolute(impactPath) && !impactPath.includes('..')
+    ? impactPath.trim().replaceAll('\\', '/')
+    : 'step-input/step-impact.json';
+  const resolvedImpactSha = typeof impactSha256 === 'string' && /^[a-f0-9]{64}$/.test(impactSha256)
+    ? impactSha256
+    : sha(JSON.stringify(revisionImpact));
+
+  const pkg = {
+    slug: revisionImpact.candidate?.package_slug ?? null,
+    revision: revisionImpact.candidate?.revision ?? null,
+    part_identifier: revisionImpact.candidate?.part_id ?? null,
+  };
+
+  const sourceSnapshot = {
+    revision_impact: {
+      artifact_type: 'revision_impact_report',
+      path: normalizedImpactPath,
+      sha256: resolvedImpactSha,
+    },
+  };
+  if (revisionImpact.baseline?.source_hashes?.step && revisionImpact.baseline?.artifact_refs?.[0]) {
+    sourceSnapshot.baseline_step = {
+      artifact_type: 'step_model',
+      path: revisionImpact.baseline.artifact_refs[0],
+      sha256: revisionImpact.baseline.source_hashes.step,
+    };
+  }
+  if (revisionImpact.candidate?.source_hashes?.step && revisionImpact.candidate?.artifact_refs?.[0]) {
+    sourceSnapshot.candidate_step = {
+      artifact_type: 'step_model',
+      path: revisionImpact.candidate.artifact_refs[0],
+      sha256: revisionImpact.candidate.source_hashes.step,
+    };
+  }
+
+  const refs = sourceRefs(sourceSnapshot);
+  const unresolved = [];
+  const items = [];
+  const seenEntities = new Set();
+
+  for (const impactItem of revisionImpact.reinspection_plan?.items || []) {
+    const entityId = impactItem.affected_entity_id;
+    if (!entityId || seenEntities.has(entityId)) continue;
+    seenEntities.add(entityId);
+    const nominal = typeof impactItem.nominal_value === 'number' && Number.isFinite(impactItem.nominal_value)
+      ? engineeringNumber(impactItem.nominal_value)
+      : null;
+    const unit = nominal !== null ? 'mm' : null;
+    const changeIds = [...new Set(impactItem.related_change_ids || [])].sort();
+    const planItemId = stableId('ipi', [pkg.slug, pkg.revision, entityId, 'step-revision-impact']);
+    items.push({
+      plan_item_id: planItemId,
+      characteristic_id: entityId,
+      feature_id: entityId,
+      package_slug: pkg.slug,
+      revision: pkg.revision,
+      characteristic_name: entityId,
+      inspection_purpose: impactItem.recommended_inspection_scope || 'Verify STEP-detected geometry change.',
+      revision_impact_change_ids: changeIds,
+      nominal_value: nominal,
+      lower_limit: null,
+      upper_limit: null,
+      unit,
+      datum_reference: null,
+      specification_reference: impactItem.specification_ref ?? null,
+      required_method: null,
+      suggested_method: impactItem.suggested_method ?? null,
+      required_equipment_class: null,
+      suggested_equipment_class: null,
+      required_sampling: null,
+      suggested_sampling: null,
+      acceptance_rule: null,
+      required_result_fields: [...RESULT_FIELDS],
+      required_provenance_fields: [...PROVENANCE_FIELDS],
+      source_artifact_refs: [...refs],
+      field_authority: {
+        nominal_value: nominal !== null ? 'advisory_generated_context' : 'unresolved',
+        lower_limit: 'unresolved',
+        upper_limit: 'unresolved',
+        unit: unit ? 'advisory_generated_context' : 'unresolved',
+        datum_reference: 'unresolved',
+        specification_reference: 'unresolved',
+        required_method: 'unresolved',
+        required_equipment_class: 'unresolved',
+        required_sampling: 'unresolved',
+        revision_impact_change_ids: 'revision_impact_requirement',
+      },
+      human_review_required: true,
+      human_release_required: true,
+      current_status: 'not_started',
+      evidence_state_changed: false,
+    });
+    for (const code of ['tolerance_unresolved', 'specification_reference_unresolved', 'inspection_method_unresolved']) {
+      unresolved.push({
+        code,
+        plan_item_id: planItemId,
+        message: `${entityId}: ${code.replaceAll('_', ' ')} (STEP geometry does not carry tolerance or specification authority).`,
+        source_refs: [...refs],
+      });
+    }
+  }
+
+  for (const assessment of revisionImpact.evidence_applicability?.assessments || []) {
+    const entityId = assessment.evidence_or_characteristic_id;
+    if (!entityId || seenEntities.has(entityId)) continue;
+    if (!['unable_to_determine', 'review_required', 'reinspection_required'].includes(assessment.applicability_status)) continue;
+    seenEntities.add(entityId);
+    const changeIds = [...new Set(assessment.related_change_ids || [])].sort();
+    const planItemId = stableId('ipi', [pkg.slug, pkg.revision, entityId, 'step-revision-impact-review']);
+    items.push({
+      plan_item_id: planItemId,
+      characteristic_id: entityId,
+      feature_id: entityId,
+      package_slug: pkg.slug,
+      revision: pkg.revision,
+      characteristic_name: entityId,
+      inspection_purpose: assessment.reinspection_action || 'Review STEP-detected residual or ambiguous change.',
+      revision_impact_change_ids: changeIds,
+      nominal_value: null,
+      lower_limit: null,
+      upper_limit: null,
+      unit: null,
+      datum_reference: null,
+      specification_reference: null,
+      required_method: null,
+      suggested_method: null,
+      required_equipment_class: null,
+      suggested_equipment_class: null,
+      required_sampling: null,
+      suggested_sampling: null,
+      acceptance_rule: null,
+      required_result_fields: [...RESULT_FIELDS],
+      required_provenance_fields: [...PROVENANCE_FIELDS],
+      source_artifact_refs: [...refs],
+      field_authority: {
+        nominal_value: 'unresolved',
+        lower_limit: 'unresolved',
+        upper_limit: 'unresolved',
+        unit: 'unresolved',
+        datum_reference: 'unresolved',
+        specification_reference: 'unresolved',
+        required_method: 'unresolved',
+        required_equipment_class: 'unresolved',
+        required_sampling: 'unresolved',
+        revision_impact_change_ids: 'revision_impact_requirement',
+      },
+      human_review_required: true,
+      human_release_required: true,
+      current_status: 'not_started',
+      evidence_state_changed: false,
+    });
+    unresolved.push({
+      code: 'revision_impact_unable_to_determine',
+      plan_item_id: planItemId,
+      message: `${entityId}: requires manual engineering review and authoritative identity/tolerance binding.`,
+      source_refs: [...refs],
+    });
+  }
+
+  items.sort((a, b) => a.plan_item_id.localeCompare(b.plan_item_id));
+
+  if (!pkg.revision) {
+    unresolved.push({
+      code: 'package_revision_missing',
+      plan_item_id: null,
+      message: 'Package revision is missing from pure STEP geometry and is required before human release.',
+      source_refs: [...refs],
+    });
+  }
+  if (!pkg.slug || !pkg.part_identifier) {
+    unresolved.push({
+      code: 'package_identity_missing',
+      plan_item_id: null,
+      message: 'Package slug and part identifier are missing from pure STEP geometry and must be bound before release.',
+      source_refs: [...refs],
+    });
+  }
+  if (revisionImpact.summary?.decision === 'blocked_insufficient_identity_or_inputs') {
+    unresolved.push({
+      code: 'revision_impact_blocked',
+      plan_item_id: null,
+      message: 'STEP revision impact report is blocked due to missing identity, unresolved tolerances, or indeterminate geometry changes.',
+      source_refs: [...refs],
+    });
+  }
+
+  const blockingCodes = new Set([
+    'package_revision_missing',
+    'package_identity_missing',
+    'revision_impact_blocked',
+    'revision_impact_unable_to_determine',
+  ]);
+  const blocked = unresolved.filter((entry) => blockingCodes.has(entry.code)).length;
+  const status = blocked > 0 ? 'blocked' : 'review_required';
+  const planId = stableId('inspection-plan', [pkg.slug, pkg.revision, 'delta', 'step', ...items.map((item) => item.plan_item_id)]);
+
+  return assertValidInspectionPlan({
+    artifact_type: 'inspection_plan',
+    schema_version: '1.0',
+    generated_at: generatedAt,
+    plan_id: planId,
+    status,
+    scope: 'delta',
+    package: pkg,
+    source_snapshot: sourceSnapshot,
+    authority_summary: {
+      authoritative_item_count: 0,
+      advisory_item_count: items.length,
+      blocked_item_count: blocked,
+      human_release_required: true,
+    },
+    items,
+    unresolved_requirements: unresolved.sort((a, b) => `${a.plan_item_id}:${a.code}`.localeCompare(`${b.plan_item_id}:${b.code}`)),
+    derived_outputs: {
+      checksheet: { artifact_type: 'inspection_checksheet.csv', generated_control_artifact: true },
+      supplier_request: { artifact_type: 'supplier_inspection_request.md', generated_control_artifact: true },
+      result_template: { artifact_type: 'inspection_result_template.csv', generated_control_artifact: true },
+    },
+    boundaries: {
+      generated_control_artifact: true,
+      released_document: false,
+      inspection_evidence: false,
+      measured_results_present: false,
+      evidence_attached: false,
+      readiness_regenerated: false,
+      canonical_artifacts_mutated: false,
+      human_release_required: true,
+    },
+  });
+}
+
 export function renderInspectionChecksheet(plan) { return csv(INSPECTION_CHECKSHEET_COLUMNS, plan.items.map((item) => ({ ...item, plan_id: plan.plan_id, actual_value: '', actual_unit: '', result: '' })), new Set(['nominal_value', 'lower_limit', 'upper_limit', 'actual_value'])); }
 export function renderInspectionResultTemplate(plan) {
   const planSha256 = sha(canonicalizeInspectionPlan(plan));

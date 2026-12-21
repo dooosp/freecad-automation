@@ -1,0 +1,4107 @@
+{
+  "schema_version": "1.1",
+  "generated_at": "2026-12-18T07:35:50Z",
+  "git_head_sha": "9cfdfbfb6017a952dd2e7ea7292be8a15501f1a9",
+  "freecad_bin": "freecadcmd",
+  "process": "machining",
+  "timeout_sec": 120,
+  "ground_truth_sources_sha256": "629536c8b59f6b469f32252ad6fce0b371ca6032b38c866c850d5290ab43fdca",
+  "summary": {
+    "completed_single_solid_hole_counts": {
+      "exact_checked": 10,
+      "exact_passed": 9,
+      "minimum_checked": 4,
+      "minimum_passed": 4,
+      "unverified": 2
+    },
+    "total_registered": 17,
+    "hard_geometry_count": 8,
+    "completed_valid_runs": 17,
+    "exact_match_count": 14,
+    "exact_match_rate": 0.8235,
+    "exact_match_rate_pct": 82.4,
+    "partial_count": 3,
+    "fail_count": 0,
+    "unverified_count": 0,
+    "timeout_count": 0,
+    "acquisition_error_count": 0,
+    "criteria_checked": 103,
+    "criteria_passed": 98,
+    "criteria_pass_rate_pct": 95.1,
+    "models_with_design_dfm_findings": 16,
+    "models_with_unverified_geometry_warning": 4,
+    "total_elapsed_ms": 324229.61
+  },
+  "observed_limitations": [
+    {
+      "category": "Dimensional or confidence discrepancy",
+      "models": [
+        "nist_ftc_09",
+        "prusa_mini_filament_spur"
+      ],
+      "observation": "A measured value or confidence flag differed from the reference. Observed: nist_ftc_09: exp structural_unverified=false vs obs structural_unverified=True, reasons=['ambiguous_cylinder_classification']; prusa_mini_filament_spur: exp structural_unverified=true & score<100 vs obs structural_unverified=False, score=95, reasons=[]."
+    },
+    {
+      "category": "Hole count / coaxial grouping discrepancy",
+      "models": [
+        "prusa_mini_filament_spur"
+      ],
+      "observation": "Observed coaxial hole axis counts differed from manual drawing/FSI references (e.g., split/intersecting cross-drilled holes, countersunk/notched cutouts, or toroidal bores). Observed: prusa_mini_filament_spur: exp 1 (\u00b10) vs obs 0."
+    },
+    {
+      "category": "Circular bolt-pattern detection discrepancy",
+      "models": [
+        "nist_ctc_02"
+      ],
+      "observation": "Circular bolt-pattern count or hole count differed from drawing ground truth (e.g., multi-axis inclined flanges, partial/occluded circles, or incidental co-radial holes). Observed: nist_ctc_02: exp >= 2 vs obs 1; nist_ctc_02: exp pattern with 8 holes vs obs [4]."
+    },
+    {
+      "category": "Multi-solid assemblies",
+      "models": [
+        "freecad_as1_ac_214"
+      ],
+      "observation": "B-Rep DFM explicitly downgrades confidence (`unverified_geometry`) rather than treating multi-body assemblies as single machinable solids. Observed: freecad_as1_ac_214 (18 solids)."
+    },
+    {
+      "category": "Freeform BSpline surfaces",
+      "models": [
+        "nist_ctc_02",
+        "nist_ctc_05",
+        "nist_ftc_07",
+        "nist_ftc_10",
+        "occt_linkrods",
+        "prusa_mini_filament_spur"
+      ],
+      "observation": "Models containing BSpline surfaces (cast housings, NURBS linkrods, involute gear teeth) exceed pure analytic cylinder/plane coverage. Observed: nist_ctc_02 (34/637 BSpline); nist_ctc_05 (4/156 BSpline); nist_ftc_07 (20/306 BSpline); nist_ftc_10 (1/282 BSpline); occt_linkrods (18/37 BSpline); prusa_mini_filament_spur (174/567 BSpline)."
+    },
+    {
+      "category": "Split seams and ambiguous cylindrical faces",
+      "models": [
+        "nist_ctc_01",
+        "nist_ctc_02",
+        "nist_ctc_03",
+        "nist_ctc_04",
+        "nist_ftc_06",
+        "nist_ftc_07",
+        "nist_ftc_09",
+        "nist_ftc_10",
+        "freecad_as1_ac_214",
+        "freecad_schenkel"
+      ],
+      "observation": "External CAD exports frequently split full cylinders across seams or cross-drill intersections, requiring merge/probe verification and occasionally leaving ambiguous faces. Observed: nist_ctc_01 (split=10, ambig=0); nist_ctc_02 (split=96, ambig=0); nist_ctc_03 (split=15, ambig=0); nist_ctc_04 (split=60, ambig=0); nist_ftc_06 (split=26, ambig=0); nist_ftc_07 (split=27, ambig=0); nist_ftc_09 (split=29, ambig=4); nist_ftc_10 (split=42, ambig=14); freecad_as1_ac_214 (split=35, ambig=0); freecad_schenkel (split=15, ambig=0)."
+    }
+  ],
+  "models": [
+    {
+      "id": "nist_ctc_01",
+      "filename": "nist_ctc_01_asme1_ap242-e1.stp",
+      "expected_sha256": "85a5752da05f53c456ca3a9e038c90358e1d5a3141d1f0d6e5f0970f2356e821",
+      "observed_sha256": "85a5752da05f53c456ca3a9e038c90358e1d5a3141d1f0d6e5f0970f2356e821",
+      "category": "machined_block",
+      "is_hard_geometry": false,
+      "ground_truth_source": "NIST official drawing nist_ctc_01_asme1_rd.pdf (View 1)",
+      "manual_notes": "4x\u00d835 corner holes + 4x\u00d825 top holes + >=2x\u00d820 side holes (back side not shown in single iso view, so hole_axes_min=10); 2 rounded slots are partial arcs, not circular holes; rectangular/linear hole layout (0 circular bolt patterns).",
+      "expected": {
+        "solid_count": 1,
+        "hole_axes_exact": null,
+        "hole_axes_min": 10,
+        "hole_axes_tol": 0,
+        "bolt_pattern_count_exact": 0,
+        "bolt_pattern_count_min": null,
+        "bolt_pattern_expected_holes": null,
+        "has_fillets": true,
+        "fillets_min": 4,
+        "has_chamfers": null,
+        "chamfers_min": null,
+        "part_type_constraint": "not_shaft",
+        "wall_thickness_mm": null,
+        "expected_unverified_geometry": false
+      },
+      "observed": {
+        "stage": "complete",
+        "valid": true,
+        "elapsed_ms": 3101.58,
+        "feature_ms": 2096.47,
+        "dfm_ms": 939.85,
+        "geometry": {
+          "dominant_plane_gap_mm": 50.0,
+          "faces": 117,
+          "solids": 1,
+          "volume_mm3": 14644823.306,
+          "bbox_mm": [
+            800.0,
+            450.0,
+            150.0
+          ],
+          "surface_types": {
+            "Cylinder": 57,
+            "Plane": 56,
+            "Cone": 4
+          },
+          "length_unit": "mm"
+        },
+        "features": {
+          "part_type": "housing",
+          "component_bolt_patterns": [],
+          "total_cylinders": 47,
+          "cylinder_hole_segments": 10,
+          "coaxial_hole_axes": 10,
+          "ambiguous_cylinders": 0,
+          "merged_split_cylinders": 10,
+          "partial_cylinders": 37,
+          "bolt_pattern_count": 0,
+          "bolt_patterns": [],
+          "central_bore": null,
+          "fillet_count": 37,
+          "chamfer_count": 6,
+          "hole_wall_pair_count": 12
+        },
+        "dfm": {
+          "success": true,
+          "score": 5,
+          "confidence": "medium",
+          "unverified_geometry": true,
+          "structural_unverified_geometry": false,
+          "unverified_reasons": [
+            "access_axis_unspecified"
+          ],
+          "structural_unverified_reasons": [],
+          "summary": {
+            "errors": 6,
+            "warnings": 1,
+            "info": 0,
+            "total": 7,
+            "severity_counts": {
+              "critical": 6,
+              "major": 1,
+              "minor": 0,
+              "info": 0
+            },
+            "top_fixes": [
+              {
+                "rule_id": "DFM-02",
+                "severity": "critical",
+                "feature_id": "hole_f50",
+                "suggested_fix": "Increase edge clearance at hole_f50 by at least 5.0 mm (to >= 20.0 mm) by shifting the hole away from wall face #97 or widening the local flange.",
+                "score_impact": 15
+              },
+              {
+                "rule_id": "DFM-02",
+                "severity": "critical",
+                "feature_id": "hole_f52",
+                "suggested_fix": "Increase edge clearance at hole_f52 by at least 5.0 mm (to >= 20.0 mm) by shifting the hole away from wall face #2 or widening the local flange.",
+                "score_impact": 15
+              },
+              {
+                "rule_id": "DFM-02",
+                "severity": "critical",
+                "feature_id": "hole_f71",
+                "suggested_fix": "Increase edge clearance at hole_f71 by at least 2.5 mm (to >= 35.0 mm) by shifting the hole away from wall face #60 or widening the local flange.",
+                "score_impact": 15
+              }
+            ],
+            "score_impact": {
+              "error_penalty": 90,
+              "warning_penalty": 5,
+              "unverified_penalty": 5,
+              "total_penalty": 95
+            }
+          },
+          "rules": {
+            "DFM-01": {
+              "count": 0,
+              "errors": 0,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": null,
+              "max_measured": null
+            },
+            "DFM-02": {
+              "count": 6,
+              "errors": 6,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": 15.0,
+              "max_measured": 32.5
+            },
+            "DFM-03": {
+              "count": 0,
+              "errors": 0,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": null,
+              "max_measured": null
+            },
+            "DFM-04": {
+              "count": 0,
+              "errors": 0,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": null,
+              "max_measured": null
+            },
+            "DFM-05": {
+              "count": 0,
+              "errors": 0,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": null,
+              "max_measured": null
+            },
+            "DFM-06": {
+              "count": 1,
+              "errors": 0,
+              "warnings": 1,
+              "info": 0,
+              "min_measured": 4.0,
+              "max_measured": 4.0
+            }
+          }
+        },
+        "wall_clock_ms": 3288.03
+      },
+      "evaluation": {
+        "verdict": "match",
+        "checked_count": 6,
+        "passed_count": 6,
+        "failed_count": 0,
+        "unverified_criteria": [
+          "chamfers",
+          "wall_thickness_mm"
+        ],
+        "criteria": [
+          {
+            "criterion": "solid_count",
+            "status": "pass",
+            "expected": 1,
+            "observed": 1
+          },
+          {
+            "criterion": "hole_axes_min",
+            "status": "pass",
+            "expected": ">= 10",
+            "observed": 10,
+            "note": "cylinder_hole_segments=10"
+          },
+          {
+            "criterion": "bolt_pattern_count",
+            "status": "pass",
+            "expected": 0,
+            "observed": 0
+          },
+          {
+            "criterion": "fillets",
+            "status": "pass",
+            "expected": ">= 4",
+            "observed": 37
+          },
+          {
+            "criterion": "part_type",
+            "status": "pass",
+            "expected": "!= shaft",
+            "observed": "housing"
+          },
+          {
+            "criterion": "unverified_geometry_guard",
+            "status": "pass",
+            "expected": "structural_unverified=false",
+            "observed": "structural_unverified=False, reasons=[]"
+          }
+        ],
+        "mismatches": []
+      }
+    },
+    {
+      "id": "nist_ctc_02",
+      "filename": "nist_ctc_02_asme1_ap242-e2.stp",
+      "expected_sha256": "99a0a2079ddeb64d05c2432cbe931fa17c89da60d8b0bcb0b11bd0ed94fa2e68",
+      "observed_sha256": "99a0a2079ddeb64d05c2432cbe931fa17c89da60d8b0bcb0b11bd0ed94fa2e68",
+      "category": "multi_axis_housing_freeform",
+      "is_hard_geometry": true,
+      "ground_truth_source": "NIST official drawing nist_ctc_02_asme1_rc.pdf (Views 1-3)",
+      "manual_notes": "Complex cast/machined gearbox housing with 34 BSplineSurface faces, two opposing 8-hole circular bolt patterns around \u00d8100/\u00d852 side bores, top 16-hole rectangular flange ring, 4 base mounting lug holes, and 12+ underside flange holes. Exact total hole count unverified from iso views alone.",
+      "expected": {
+        "solid_count": 1,
+        "hole_axes_exact": null,
+        "hole_axes_min": 36,
+        "hole_axes_tol": 0,
+        "bolt_pattern_count_exact": null,
+        "bolt_pattern_count_min": 2,
+        "bolt_pattern_expected_holes": 8,
+        "has_fillets": true,
+        "fillets_min": 8,
+        "has_chamfers": null,
+        "chamfers_min": null,
+        "part_type_constraint": "not_shaft",
+        "wall_thickness_mm": null,
+        "expected_unverified_geometry": null
+      },
+      "observed": {
+        "stage": "complete",
+        "valid": true,
+        "elapsed_ms": 76179.74,
+        "feature_ms": 54945.98,
+        "dfm_ms": 20826.71,
+        "geometry": {
+          "dominant_plane_gap_mm": 40.0,
+          "faces": 637,
+          "solids": 1,
+          "volume_mm3": 45468679.565,
+          "bbox_mm": [
+            680.017,
+            860.0,
+            400.16
+          ],
+          "surface_types": {
+            "Cone": 158,
+            "Plane": 107,
+            "Cylinder": 314,
+            "Sphere": 24,
+            "BSplineSurface": 34
+          },
+          "length_unit": "mm"
+        },
+        "features": {
+          "part_type": "housing",
+          "component_bolt_patterns": [],
+          "total_cylinders": 218,
+          "cylinder_hole_segments": 90,
+          "coaxial_hole_axes": 72,
+          "ambiguous_cylinders": 0,
+          "merged_split_cylinders": 96,
+          "partial_cylinders": 128,
+          "bolt_pattern_count": 1,
+          "bolt_patterns": [
+            {
+              "count": 4,
+              "pcd_mm": 337.929,
+              "hole_diameter_mm": 8.38,
+              "axis": [
+                0.0,
+                0.0,
+                1.0
+              ],
+              "residual_max_mm": 0.0
+            }
+          ],
+          "central_bore": {
+            "index": 205,
+            "solid_index": 0,
+            "face_indices": [
+              205,
+              206
+            ],
+            "merged_face_count": 2,
+            "radius": 60.0,
+            "diameter": 120.0,
+            "center": [
+              -0.0,
+              -36.0,
+              -140.0
+            ],
+            "axis": [
+              0.0,
+              1.0,
+              0.0
+            ],
+            "height": 8.0,
+            "axial_range": [
+              0.0,
+              8.0
+            ],
+            "angular_span_deg": 360.0,
+            "is_full_cylinder": true,
+            "is_partial": false,
+            "radial_sense": "internal",
+            "cylinder_kind": "internal_full",
+            "classification_verified": true,
+            "classification_confidence": "high",
+            "is_hole": true,
+            "central_bore_reference": "part_center",
+            "axis_alignment": 0.999991,
+            "center_distance_3d_mm": 38.1696
+          },
+          "fillet_count": 112,
+          "chamfer_count": 0,
+          "hole_wall_pair_count": 105
+        },
+        "dfm": {
+          "success": true,
+          "score": 0,
+          "confidence": "medium",
+          "unverified_geometry": true,
+          "structural_unverified_geometry": false,
+          "unverified_reasons": [
+            "access_axis_unspecified"
+          ],
+          "structural_unverified_reasons": [],
+          "summary": {
+            "errors": 8,
+            "warnings": 4,
+            "info": 4,
+            "total": 16,
+            "severity_counts": {
+              "critical": 8,
+              "major": 3,
+              "minor": 1,
+              "info": 4
+            },
+            "top_fixes": [
+              {
+                "rule_id": "DFM-02",
+                "severity": "critical",
+                "feature_id": "hole_f101",
+                "suggested_fix": "Increase edge clearance at hole_f101 by at least 20.5 mm (to >= 52.0 mm) by shifting the hole away from wall face #98 or widening the local flange.",
+                "score_impact": 15
+              },
+              {
+                "rule_id": "DFM-02",
+                "severity": "critical",
+                "feature_id": "hole_f303",
+                "suggested_fix": "Increase edge clearance at hole_f303 by at least 20.5 mm (to >= 52.0 mm) by shifting the hole away from wall face #445 or widening the local flange.",
+                "score_impact": 15
+              },
+              {
+                "rule_id": "DFM-02",
+                "severity": "critical",
+                "feature_id": "hole_f493",
+                "suggested_fix": "Increase edge clearance at hole_f493 by at least 6.9 mm (to >= 22.0 mm) by shifting the hole away from wall face #396 or widening the local flange.",
+                "score_impact": 15
+              }
+            ],
+            "score_impact": {
+              "error_penalty": 120,
+              "warning_penalty": 20,
+              "unverified_penalty": 5,
+              "total_penalty": 100
+            }
+          },
+          "rules": {
+            "DFM-01": {
+              "count": 0,
+              "errors": 0,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": null,
+              "max_measured": null
+            },
+            "DFM-02": {
+              "count": 8,
+              "errors": 8,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": 15.061,
+              "max_measured": 31.5
+            },
+            "DFM-03": {
+              "count": 0,
+              "errors": 0,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": null,
+              "max_measured": null
+            },
+            "DFM-04": {
+              "count": 1,
+              "errors": 0,
+              "warnings": 1,
+              "info": 0,
+              "min_measured": 12.0,
+              "max_measured": 12.0
+            },
+            "DFM-05": {
+              "count": 0,
+              "errors": 0,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": null,
+              "max_measured": null
+            },
+            "DFM-06": {
+              "count": 7,
+              "errors": 0,
+              "warnings": 3,
+              "info": 4,
+              "min_measured": 1.0,
+              "max_measured": 10.0
+            }
+          }
+        },
+        "wall_clock_ms": 76416.78
+      },
+      "evaluation": {
+        "verdict": "partial",
+        "checked_count": 6,
+        "passed_count": 4,
+        "failed_count": 2,
+        "unverified_criteria": [
+          "chamfers",
+          "unverified_geometry_guard",
+          "wall_thickness_mm"
+        ],
+        "criteria": [
+          {
+            "criterion": "solid_count",
+            "status": "pass",
+            "expected": 1,
+            "observed": 1
+          },
+          {
+            "criterion": "hole_axes_min",
+            "status": "pass",
+            "expected": ">= 36",
+            "observed": 72,
+            "note": "cylinder_hole_segments=90"
+          },
+          {
+            "criterion": "bolt_pattern_count_min",
+            "status": "fail",
+            "expected": ">= 2",
+            "observed": 1
+          },
+          {
+            "criterion": "bolt_pattern_hole_count",
+            "status": "fail",
+            "expected": "pattern with 8 holes",
+            "observed": [
+              4
+            ]
+          },
+          {
+            "criterion": "fillets",
+            "status": "pass",
+            "expected": ">= 8",
+            "observed": 112
+          },
+          {
+            "criterion": "part_type",
+            "status": "pass",
+            "expected": "!= shaft",
+            "observed": "housing"
+          }
+        ],
+        "mismatches": [
+          "bolt_pattern_count_min: expected >= 2, observed 1",
+          "bolt_pattern_hole_count: expected pattern with 8 holes, observed [4]"
+        ]
+      }
+    },
+    {
+      "id": "nist_ctc_03",
+      "filename": "nist_ctc_03_asme1_ap242-e2.stp",
+      "expected_sha256": "196b665776e759282f80fc8fb27d7bceb995df77cf78b7ce48347535a4d6cb5f",
+      "observed_sha256": "196b665776e759282f80fc8fb27d7bceb995df77cf78b7ce48347535a4d6cb5f",
+      "category": "multi_axis_bracket",
+      "is_hard_geometry": false,
+      "ground_truth_source": "NIST official drawing nist_ctc_03_asme1_rc.pdf (View 1)",
+      "manual_notes": "Multi-axis bent sheet-metal bracket (inch part): 4x\u00d80.625 + \u00d81.500 + \u00d82.00 web + 4x\u00d80.438 side ears + \u00d81.065 bore + 4-hole rectangular pattern on inclined flange = 15 full circular hole axes (plus 2 slotted cutouts).",
+      "expected": {
+        "solid_count": 1,
+        "hole_axes_exact": 15,
+        "hole_axes_min": 15,
+        "hole_axes_tol": 0,
+        "bolt_pattern_count_exact": 0,
+        "bolt_pattern_count_min": null,
+        "bolt_pattern_expected_holes": null,
+        "has_fillets": true,
+        "fillets_min": 2,
+        "has_chamfers": null,
+        "chamfers_min": null,
+        "part_type_constraint": "not_shaft",
+        "wall_thickness_mm": null,
+        "expected_unverified_geometry": false
+      },
+      "observed": {
+        "stage": "complete",
+        "valid": true,
+        "elapsed_ms": 4385.89,
+        "feature_ms": 3298.2,
+        "dfm_ms": 1019.32,
+        "geometry": {
+          "dominant_plane_gap_mm": 1.90754,
+          "faces": 120,
+          "solids": 1,
+          "volume_mm3": 332122.908,
+          "bbox_mm": [
+            319.51,
+            533.559,
+            162.69
+          ],
+          "surface_types": {
+            "Cylinder": 58,
+            "Plane": 62
+          },
+          "length_unit": "in"
+        },
+        "features": {
+          "part_type": "housing",
+          "component_bolt_patterns": [],
+          "total_cylinders": 43,
+          "cylinder_hole_segments": 15,
+          "coaxial_hole_axes": 15,
+          "ambiguous_cylinders": 0,
+          "merged_split_cylinders": 15,
+          "partial_cylinders": 28,
+          "bolt_pattern_count": 0,
+          "bolt_patterns": [],
+          "central_bore": null,
+          "fillet_count": 28,
+          "chamfer_count": 6,
+          "hole_wall_pair_count": 38
+        },
+        "dfm": {
+          "success": true,
+          "score": 60,
+          "confidence": "medium",
+          "unverified_geometry": true,
+          "structural_unverified_geometry": false,
+          "unverified_reasons": [
+            "access_axis_unspecified"
+          ],
+          "structural_unverified_reasons": [],
+          "summary": {
+            "errors": 2,
+            "warnings": 2,
+            "info": 0,
+            "total": 4,
+            "severity_counts": {
+              "critical": 2,
+              "major": 1,
+              "minor": 1,
+              "info": 0
+            },
+            "top_fixes": [
+              {
+                "rule_id": "DFM-02",
+                "severity": "critical",
+                "feature_id": "hole_f38",
+                "suggested_fix": "Increase edge clearance at hole_f38 by at least 6.7 mm (to >= 50.8 mm) by shifting the hole away from wall face #59 or widening the local flange.",
+                "score_impact": 15
+              },
+              {
+                "rule_id": "DFM-02",
+                "severity": "critical",
+                "feature_id": "hole_f47",
+                "suggested_fix": "Increase edge clearance at hole_f47 by at least 10.1 mm (to >= 27.1 mm) by shifting the hole away from wall face #109 or widening the local flange.",
+                "score_impact": 15
+              },
+              {
+                "rule_id": "DFM-06",
+                "severity": "major",
+                "feature_id": "undercut_candidates_1",
+                "suggested_fix": "Specify --access-axis to run exact directional occlusion verification, and review the overhanging cavity faces for T-slot or multi-setup accessibility.",
+                "score_impact": 5
+              }
+            ],
+            "score_impact": {
+              "error_penalty": 30,
+              "warning_penalty": 10,
+              "unverified_penalty": 5,
+              "total_penalty": 40
+            }
+          },
+          "rules": {
+            "DFM-01": {
+              "count": 0,
+              "errors": 0,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": null,
+              "max_measured": null
+            },
+            "DFM-02": {
+              "count": 2,
+              "errors": 2,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": 16.955,
+              "max_measured": 44.066
+            },
+            "DFM-03": {
+              "count": 0,
+              "errors": 0,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": null,
+              "max_measured": null
+            },
+            "DFM-04": {
+              "count": 1,
+              "errors": 0,
+              "warnings": 1,
+              "info": 0,
+              "min_measured": 10.0,
+              "max_measured": 10.0
+            },
+            "DFM-05": {
+              "count": 0,
+              "errors": 0,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": null,
+              "max_measured": null
+            },
+            "DFM-06": {
+              "count": 1,
+              "errors": 0,
+              "warnings": 1,
+              "info": 0,
+              "min_measured": 1.0,
+              "max_measured": 1.0
+            }
+          }
+        },
+        "wall_clock_ms": 4564.71
+      },
+      "evaluation": {
+        "verdict": "match",
+        "checked_count": 6,
+        "passed_count": 6,
+        "failed_count": 0,
+        "unverified_criteria": [
+          "chamfers",
+          "wall_thickness_mm"
+        ],
+        "criteria": [
+          {
+            "criterion": "solid_count",
+            "status": "pass",
+            "expected": 1,
+            "observed": 1
+          },
+          {
+            "criterion": "hole_axes_exact",
+            "status": "pass",
+            "expected": "15 (\u00b10)",
+            "observed": 15,
+            "note": "cylinder_hole_segments=15, ambiguous_cyls=0"
+          },
+          {
+            "criterion": "bolt_pattern_count",
+            "status": "pass",
+            "expected": 0,
+            "observed": 0
+          },
+          {
+            "criterion": "fillets",
+            "status": "pass",
+            "expected": ">= 2",
+            "observed": 28
+          },
+          {
+            "criterion": "part_type",
+            "status": "pass",
+            "expected": "!= shaft",
+            "observed": "housing"
+          },
+          {
+            "criterion": "unverified_geometry_guard",
+            "status": "pass",
+            "expected": "structural_unverified=false",
+            "observed": "structural_unverified=False, reasons=[]"
+          }
+        ],
+        "mismatches": []
+      }
+    },
+    {
+      "id": "nist_ctc_04",
+      "filename": "nist_ctc_04_asme1_ap242-e1.stp",
+      "expected_sha256": "20b43b54ce25d4ed17cff794084c406e831c687f5b62471d3371eef33669e355",
+      "observed_sha256": "20b43b54ce25d4ed17cff794084c406e831c687f5b62471d3371eef33669e355",
+      "category": "flange_cover_plate",
+      "is_hard_geometry": false,
+      "ground_truth_source": "NIST official drawing nist_ctc_04_asme1_rd.pdf (View 1)",
+      "manual_notes": "30x\u00d814 perimeter holes with 30x\u00d820x90deg conical countersinks + 4x\u00d820 counterbored + 4xM12 tapped + >=6x\u00d86.65 rail holes + side \u00d810 holes; non-circular perimeter contour (0 circular bolt patterns).",
+      "expected": {
+        "solid_count": 1,
+        "hole_axes_exact": null,
+        "hole_axes_min": 44,
+        "hole_axes_tol": 0,
+        "bolt_pattern_count_exact": 0,
+        "bolt_pattern_count_min": null,
+        "bolt_pattern_expected_holes": null,
+        "has_fillets": true,
+        "fillets_min": 4,
+        "has_chamfers": true,
+        "chamfers_min": 20,
+        "part_type_constraint": "not_shaft",
+        "wall_thickness_mm": null,
+        "expected_unverified_geometry": false
+      },
+      "observed": {
+        "stage": "complete",
+        "valid": true,
+        "elapsed_ms": 58518.83,
+        "feature_ms": 29231.14,
+        "dfm_ms": 29022.76,
+        "geometry": {
+          "dominant_plane_gap_mm": null,
+          "faces": 484,
+          "solids": 1,
+          "volume_mm3": 17518472.09,
+          "bbox_mm": [
+            500.0,
+            780.0,
+            161.964
+          ],
+          "surface_types": {
+            "Cone": 116,
+            "Cylinder": 228,
+            "Plane": 89,
+            "Toroid": 29,
+            "Sphere": 22
+          },
+          "length_unit": "mm"
+        },
+        "features": {
+          "part_type": "bushing",
+          "component_bolt_patterns": [],
+          "total_cylinders": 168,
+          "cylinder_hole_segments": 60,
+          "coaxial_hole_axes": 54,
+          "ambiguous_cylinders": 0,
+          "merged_split_cylinders": 60,
+          "partial_cylinders": 108,
+          "bolt_pattern_count": 0,
+          "bolt_patterns": [],
+          "central_bore": {
+            "index": 126,
+            "solid_index": 0,
+            "face_indices": [
+              126,
+              127
+            ],
+            "merged_face_count": 2,
+            "radius": 3.325,
+            "diameter": 6.65,
+            "center": [
+              -26.25,
+              380.0,
+              -77.5
+            ],
+            "axis": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "height": 25.0,
+            "axial_range": [
+              -0.1,
+              24.9
+            ],
+            "angular_span_deg": 360.0,
+            "is_full_cylinder": true,
+            "is_partial": false,
+            "radial_sense": "internal",
+            "cylinder_kind": "internal_full",
+            "classification_verified": true,
+            "classification_confidence": "high",
+            "is_hole": true,
+            "central_bore_reference": "part_center",
+            "axis_alignment": 1.0,
+            "center_distance_3d_mm": 32.43
+          },
+          "fillet_count": 137,
+          "chamfer_count": 84,
+          "hole_wall_pair_count": 72
+        },
+        "dfm": {
+          "success": true,
+          "score": 0,
+          "confidence": "medium",
+          "unverified_geometry": true,
+          "structural_unverified_geometry": false,
+          "unverified_reasons": [
+            "access_axis_unspecified"
+          ],
+          "structural_unverified_reasons": [],
+          "summary": {
+            "errors": 34,
+            "warnings": 2,
+            "info": 4,
+            "total": 40,
+            "severity_counts": {
+              "critical": 34,
+              "major": 2,
+              "minor": 0,
+              "info": 4
+            },
+            "top_fixes": [
+              {
+                "rule_id": "DFM-02",
+                "severity": "critical",
+                "feature_id": "hole_f11",
+                "suggested_fix": "Increase edge clearance at hole_f11 by at least 1.0 mm (to >= 14.0 mm) by shifting the hole away from wall face #234 or widening the local flange.",
+                "score_impact": 15
+              },
+              {
+                "rule_id": "DFM-02",
+                "severity": "critical",
+                "feature_id": "hole_f13",
+                "suggested_fix": "Increase edge clearance at hole_f13 by at least 1.0 mm (to >= 14.0 mm) by shifting the hole away from wall face #234 or widening the local flange.",
+                "score_impact": 15
+              },
+              {
+                "rule_id": "DFM-02",
+                "severity": "critical",
+                "feature_id": "hole_f15",
+                "suggested_fix": "Increase edge clearance at hole_f15 by at least 1.0 mm (to >= 14.0 mm) by shifting the hole away from wall face #234 or widening the local flange.",
+                "score_impact": 15
+              }
+            ],
+            "score_impact": {
+              "error_penalty": 510,
+              "warning_penalty": 10,
+              "unverified_penalty": 5,
+              "total_penalty": 100
+            }
+          },
+          "rules": {
+            "DFM-01": {
+              "count": 0,
+              "errors": 0,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": null,
+              "max_measured": null
+            },
+            "DFM-02": {
+              "count": 34,
+              "errors": 34,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": 7.0,
+              "max_measured": 13.189
+            },
+            "DFM-03": {
+              "count": 2,
+              "errors": 0,
+              "warnings": 2,
+              "info": 0,
+              "min_measured": 15.0,
+              "max_measured": 15.0
+            },
+            "DFM-04": {
+              "count": 0,
+              "errors": 0,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": null,
+              "max_measured": null
+            },
+            "DFM-05": {
+              "count": 0,
+              "errors": 0,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": null,
+              "max_measured": null
+            },
+            "DFM-06": {
+              "count": 4,
+              "errors": 0,
+              "warnings": 0,
+              "info": 4,
+              "min_measured": 1.0,
+              "max_measured": 1.0
+            }
+          }
+        },
+        "wall_clock_ms": 58706.76
+      },
+      "evaluation": {
+        "verdict": "match",
+        "checked_count": 7,
+        "passed_count": 7,
+        "failed_count": 0,
+        "unverified_criteria": [
+          "wall_thickness_mm"
+        ],
+        "criteria": [
+          {
+            "criterion": "solid_count",
+            "status": "pass",
+            "expected": 1,
+            "observed": 1
+          },
+          {
+            "criterion": "hole_axes_min",
+            "status": "pass",
+            "expected": ">= 44",
+            "observed": 54,
+            "note": "cylinder_hole_segments=60"
+          },
+          {
+            "criterion": "bolt_pattern_count",
+            "status": "pass",
+            "expected": 0,
+            "observed": 0
+          },
+          {
+            "criterion": "fillets",
+            "status": "pass",
+            "expected": ">= 4",
+            "observed": 137
+          },
+          {
+            "criterion": "chamfers",
+            "status": "pass",
+            "expected": ">= 20",
+            "observed": 84
+          },
+          {
+            "criterion": "part_type",
+            "status": "pass",
+            "expected": "!= shaft",
+            "observed": "bushing"
+          },
+          {
+            "criterion": "unverified_geometry_guard",
+            "status": "pass",
+            "expected": "structural_unverified=false",
+            "observed": "structural_unverified=False, reasons=[]"
+          }
+        ],
+        "mismatches": []
+      }
+    },
+    {
+      "id": "nist_ctc_05",
+      "filename": "nist_ctc_05_asme1_ap242-e1.stp",
+      "expected_sha256": "59bbc09a34621c03106e4c1b2a5bc909fdb67463117c16c4965ee7a6fe5c1521",
+      "observed_sha256": "59bbc09a34621c03106e4c1b2a5bc909fdb67463117c16c4965ee7a6fe5c1521",
+      "category": "flanged_shaft_hub",
+      "is_hard_geometry": false,
+      "ground_truth_source": "NIST official drawing nist_ctc_05_asme1_rd.pdf (Views 1-2)",
+      "manual_notes": "Flanged stepped hub/shaft: 10-hole circular bolt circle on main circular flange around \u00d810.000 in (254 mm) central bore + >=3 radial flat holes + >=2 side lug holes (opposite flat/lug occluded). Hybrid flange-shaft geometry so part_type left unverified.",
+      "expected": {
+        "solid_count": 1,
+        "hole_axes_exact": null,
+        "hole_axes_min": 16,
+        "hole_axes_tol": 0,
+        "bolt_pattern_count_exact": 1,
+        "bolt_pattern_count_min": 1,
+        "bolt_pattern_expected_holes": 10,
+        "bolt_pattern_pcd_mm": 444.5,
+        "has_fillets": true,
+        "fillets_min": 2,
+        "has_chamfers": null,
+        "chamfers_min": null,
+        "part_type_constraint": null,
+        "wall_thickness_mm": null,
+        "expected_unverified_geometry": null
+      },
+      "observed": {
+        "stage": "complete",
+        "valid": true,
+        "elapsed_ms": 7083.2,
+        "feature_ms": 4541.2,
+        "dfm_ms": 2447.18,
+        "geometry": {
+          "dominant_plane_gap_mm": 25.4,
+          "faces": 156,
+          "solids": 1,
+          "volume_mm3": 12694917.819,
+          "bbox_mm": [
+            527.05,
+            558.8,
+            482.6
+          ],
+          "surface_types": {
+            "Plane": 62,
+            "Cylinder": 67,
+            "Cone": 13,
+            "BSplineSurface": 4,
+            "Toroid": 6,
+            "Sphere": 4
+          },
+          "length_unit": "in"
+        },
+        "features": {
+          "part_type": "housing",
+          "component_bolt_patterns": [],
+          "total_cylinders": 67,
+          "cylinder_hole_segments": 31,
+          "coaxial_hole_axes": 18,
+          "ambiguous_cylinders": 0,
+          "merged_split_cylinders": 0,
+          "partial_cylinders": 34,
+          "bolt_pattern_count": 1,
+          "bolt_patterns": [
+            {
+              "count": 10,
+              "pcd_mm": 444.5,
+              "hole_diameter_mm": 19.05,
+              "axis": [
+                0.0,
+                0.0,
+                1.0
+              ],
+              "residual_max_mm": 0.0001
+            }
+          ],
+          "central_bore": {
+            "index": 37,
+            "face_indices": [
+              37
+            ],
+            "merged_face_count": 1,
+            "radius": 127.0,
+            "diameter": 254.0,
+            "center": [
+              0.0,
+              0.0,
+              55.562
+            ],
+            "axis": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "height": 92.075,
+            "axial_range": [
+              -92.075,
+              0.0
+            ],
+            "angular_span_deg": 360.0,
+            "is_full_cylinder": true,
+            "is_partial": false,
+            "radial_sense": "internal",
+            "cylinder_kind": "internal_full",
+            "classification_verified": true,
+            "classification_confidence": "high",
+            "is_hole": true,
+            "solid_index": 0,
+            "central_bore_reference": "bolt_circle",
+            "axis_alignment": 1.0,
+            "center_distance_3d_mm": 0.0
+          },
+          "fillet_count": 33,
+          "chamfer_count": 3,
+          "hole_wall_pair_count": 35
+        },
+        "dfm": {
+          "success": true,
+          "score": 30,
+          "confidence": "medium",
+          "unverified_geometry": true,
+          "structural_unverified_geometry": false,
+          "unverified_reasons": [
+            "access_axis_unspecified"
+          ],
+          "structural_unverified_reasons": [],
+          "summary": {
+            "errors": 4,
+            "warnings": 2,
+            "info": 10,
+            "total": 16,
+            "severity_counts": {
+              "critical": 4,
+              "major": 1,
+              "minor": 1,
+              "info": 10
+            },
+            "top_fixes": [
+              {
+                "rule_id": "DFM-02",
+                "severity": "critical",
+                "feature_id": "hole_f41",
+                "suggested_fix": "Increase edge clearance at hole_f41 by at least 22.2 mm (to >= 38.1 mm) by shifting the hole away from wall face #99 or widening the local flange.",
+                "score_impact": 15
+              },
+              {
+                "rule_id": "DFM-02",
+                "severity": "critical",
+                "feature_id": "hole_f44",
+                "suggested_fix": "Increase edge clearance at hole_f44 by at least 22.2 mm (to >= 38.1 mm) by shifting the hole away from wall face #96 or widening the local flange.",
+                "score_impact": 15
+              },
+              {
+                "rule_id": "DFM-02",
+                "severity": "critical",
+                "feature_id": "hole_f65",
+                "suggested_fix": "Increase edge clearance at hole_f65 by at least 22.2 mm (to >= 38.1 mm) by shifting the hole away from wall face #105 or widening the local flange.",
+                "score_impact": 15
+              }
+            ],
+            "score_impact": {
+              "error_penalty": 60,
+              "warning_penalty": 10,
+              "unverified_penalty": 5,
+              "total_penalty": 70
+            }
+          },
+          "rules": {
+            "DFM-01": {
+              "count": 0,
+              "errors": 0,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": null,
+              "max_measured": null
+            },
+            "DFM-02": {
+              "count": 4,
+              "errors": 4,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": 15.875,
+              "max_measured": 15.875
+            },
+            "DFM-03": {
+              "count": 0,
+              "errors": 0,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": null,
+              "max_measured": null
+            },
+            "DFM-04": {
+              "count": 1,
+              "errors": 0,
+              "warnings": 1,
+              "info": 0,
+              "min_measured": 38.0,
+              "max_measured": 38.0
+            },
+            "DFM-05": {
+              "count": 0,
+              "errors": 0,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": null,
+              "max_measured": null
+            },
+            "DFM-06": {
+              "count": 11,
+              "errors": 0,
+              "warnings": 1,
+              "info": 10,
+              "min_measured": 1.0,
+              "max_measured": 2.0
+            }
+          }
+        },
+        "wall_clock_ms": 7254.26
+      },
+      "evaluation": {
+        "verdict": "match",
+        "checked_count": 6,
+        "passed_count": 6,
+        "failed_count": 0,
+        "unverified_criteria": [
+          "chamfers",
+          "part_type",
+          "unverified_geometry_guard",
+          "wall_thickness_mm"
+        ],
+        "criteria": [
+          {
+            "criterion": "solid_count",
+            "status": "pass",
+            "expected": 1,
+            "observed": 1
+          },
+          {
+            "criterion": "hole_axes_min",
+            "status": "pass",
+            "expected": ">= 16",
+            "observed": 18,
+            "note": "cylinder_hole_segments=31"
+          },
+          {
+            "criterion": "bolt_pattern_count",
+            "status": "pass",
+            "expected": 1,
+            "observed": 1
+          },
+          {
+            "criterion": "bolt_pattern_hole_count",
+            "status": "pass",
+            "expected": "pattern with 10 holes",
+            "observed": [
+              10
+            ]
+          },
+          {
+            "criterion": "bolt_pattern_pcd_mm",
+            "status": "pass",
+            "expected": "444.5 \u00b1 8.89",
+            "observed": [
+              444.5
+            ]
+          },
+          {
+            "criterion": "fillets",
+            "status": "pass",
+            "expected": ">= 2",
+            "observed": 33
+          }
+        ],
+        "mismatches": []
+      }
+    },
+    {
+      "id": "nist_ftc_06",
+      "filename": "nist_ftc_06_asme1_ap242-e2.stp",
+      "expected_sha256": "b87afb7f25adc0d44d12e182209d50f0b085b533c0742fb8ffd58f4c87403447",
+      "observed_sha256": "b87afb7f25adc0d44d12e182209d50f0b085b533c0742fb8ffd58f4c87403447",
+      "category": "multi_axis_fixture_block",
+      "is_hard_geometry": false,
+      "ground_truth_source": "NIST official FSI nist_ftc_06_asme1_rd_fsi.pdf & drawing Views A-B",
+      "manual_notes": "Official FSI exact inventory: 4 horizontal counterbored (F6-F9/F36-F39) + 4 vertical counterbored (F18-F25) + 2 horizontal counterbored (F30-F33) + 2 vertical blind holes in tapered cones (F76, F78) = 12 distinct hole axes (22 cylindrical segments); 24X R.125 fillets (F44-F67); 0 chamfers.",
+      "expected": {
+        "solid_count": 1,
+        "hole_axes_exact": 12,
+        "hole_axes_min": 12,
+        "hole_axes_tol": 0,
+        "bolt_pattern_count_exact": 0,
+        "bolt_pattern_count_min": null,
+        "bolt_pattern_expected_holes": null,
+        "has_fillets": true,
+        "fillets_min": 24,
+        "has_chamfers": false,
+        "chamfers_min": null,
+        "part_type_constraint": "not_shaft",
+        "wall_thickness_mm": null,
+        "expected_unverified_geometry": false
+      },
+      "observed": {
+        "stage": "complete",
+        "valid": true,
+        "elapsed_ms": 10016.3,
+        "feature_ms": 6380.49,
+        "dfm_ms": 3523.5,
+        "geometry": {
+          "dominant_plane_gap_mm": 31.75,
+          "faces": 187,
+          "solids": 1,
+          "volume_mm3": 3323557.221,
+          "bbox_mm": [
+            304.8,
+            97.79,
+            250.19
+          ],
+          "surface_types": {
+            "Cylinder": 88,
+            "Toroid": 12,
+            "Sphere": 8,
+            "Plane": 71,
+            "Cone": 8
+          },
+          "length_unit": "in"
+        },
+        "features": {
+          "part_type": "housing",
+          "component_bolt_patterns": [],
+          "total_cylinders": 62,
+          "cylinder_hole_segments": 22,
+          "coaxial_hole_axes": 12,
+          "ambiguous_cylinders": 0,
+          "merged_split_cylinders": 26,
+          "partial_cylinders": 36,
+          "bolt_pattern_count": 0,
+          "bolt_patterns": [],
+          "central_bore": null,
+          "fillet_count": 44,
+          "chamfer_count": 0,
+          "hole_wall_pair_count": 26
+        },
+        "dfm": {
+          "success": true,
+          "score": 60,
+          "confidence": "medium",
+          "unverified_geometry": true,
+          "structural_unverified_geometry": false,
+          "unverified_reasons": [
+            "access_axis_unspecified"
+          ],
+          "structural_unverified_reasons": [],
+          "summary": {
+            "errors": 2,
+            "warnings": 2,
+            "info": 10,
+            "total": 14,
+            "severity_counts": {
+              "critical": 2,
+              "major": 1,
+              "minor": 1,
+              "info": 10
+            },
+            "top_fixes": [
+              {
+                "rule_id": "DFM-02",
+                "severity": "critical",
+                "feature_id": "hole_f63",
+                "suggested_fix": "Increase edge clearance at hole_f63 by at least 2.4 mm (to >= 14.3 mm) by shifting the hole away from wall face #47 or widening the local flange.",
+                "score_impact": 15
+              },
+              {
+                "rule_id": "DFM-02",
+                "severity": "critical",
+                "feature_id": "hole_f67",
+                "suggested_fix": "Increase edge clearance at hole_f67 by at least 2.4 mm (to >= 14.3 mm) by shifting the hole away from wall face #100 or widening the local flange.",
+                "score_impact": 15
+              },
+              {
+                "rule_id": "DFM-06",
+                "severity": "major",
+                "feature_id": "undercut_candidates_11",
+                "suggested_fix": "Specify --access-axis to run exact directional occlusion verification, and review the overhanging cavity faces for T-slot or multi-setup accessibility.",
+                "score_impact": 5
+              }
+            ],
+            "score_impact": {
+              "error_penalty": 30,
+              "warning_penalty": 10,
+              "unverified_penalty": 5,
+              "total_penalty": 40
+            }
+          },
+          "rules": {
+            "DFM-01": {
+              "count": 0,
+              "errors": 0,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": null,
+              "max_measured": null
+            },
+            "DFM-02": {
+              "count": 2,
+              "errors": 2,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": 11.906,
+              "max_measured": 11.906
+            },
+            "DFM-03": {
+              "count": 0,
+              "errors": 0,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": null,
+              "max_measured": null
+            },
+            "DFM-04": {
+              "count": 1,
+              "errors": 0,
+              "warnings": 1,
+              "info": 0,
+              "min_measured": 36.0,
+              "max_measured": 36.0
+            },
+            "DFM-05": {
+              "count": 0,
+              "errors": 0,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": null,
+              "max_measured": null
+            },
+            "DFM-06": {
+              "count": 11,
+              "errors": 0,
+              "warnings": 1,
+              "info": 10,
+              "min_measured": 1.0,
+              "max_measured": 11.0
+            }
+          }
+        },
+        "wall_clock_ms": 10178.16
+      },
+      "evaluation": {
+        "verdict": "match",
+        "checked_count": 7,
+        "passed_count": 7,
+        "failed_count": 0,
+        "unverified_criteria": [
+          "wall_thickness_mm"
+        ],
+        "criteria": [
+          {
+            "criterion": "solid_count",
+            "status": "pass",
+            "expected": 1,
+            "observed": 1
+          },
+          {
+            "criterion": "hole_axes_exact",
+            "status": "pass",
+            "expected": "12 (\u00b10)",
+            "observed": 12,
+            "note": "cylinder_hole_segments=22, ambiguous_cyls=0"
+          },
+          {
+            "criterion": "bolt_pattern_count",
+            "status": "pass",
+            "expected": 0,
+            "observed": 0
+          },
+          {
+            "criterion": "fillets",
+            "status": "pass",
+            "expected": ">= 24",
+            "observed": 44
+          },
+          {
+            "criterion": "chamfers",
+            "status": "pass",
+            "expected": 0,
+            "observed": 0
+          },
+          {
+            "criterion": "part_type",
+            "status": "pass",
+            "expected": "!= shaft",
+            "observed": "housing"
+          },
+          {
+            "criterion": "unverified_geometry_guard",
+            "status": "pass",
+            "expected": "structural_unverified=false",
+            "observed": "structural_unverified=False, reasons=[]"
+          }
+        ],
+        "mismatches": []
+      }
+    },
+    {
+      "id": "nist_ftc_07",
+      "filename": "nist_ftc_07_asme1_ap242-e2.stp",
+      "expected_sha256": "aa8115c12e12a99cc439477cbfd222916f9ec629fbb3c9002b18e0c264c9a892",
+      "observed_sha256": "aa8115c12e12a99cc439477cbfd222916f9ec629fbb3c9002b18e0c264c9a892",
+      "category": "multi_axis_enclosure_housing",
+      "is_hard_geometry": false,
+      "ground_truth_source": "NIST official FSI nist_ftc_07_asme1_rd_fsi.pdf & drawing Views A-C",
+      "manual_notes": "Official FSI exact inventory: 4 cover mtg (F3,F5,F15-F16) + 4 back panel mtg (F19-F22) + 4 counterbored (F28-F35) + 3 gland side (F40-F42) + 4 placard side (F43-F46) + 4 bulkhead side (F47-F50) = 23 hole axes; 0 circular bolt patterns; 20 BSplineSurface faces on enclosure corners/rim.",
+      "expected": {
+        "solid_count": 1,
+        "hole_axes_exact": 23,
+        "hole_axes_min": 23,
+        "hole_axes_tol": 0,
+        "bolt_pattern_count_exact": 0,
+        "bolt_pattern_count_min": null,
+        "bolt_pattern_expected_holes": null,
+        "has_fillets": true,
+        "fillets_min": 4,
+        "has_chamfers": null,
+        "chamfers_min": null,
+        "part_type_constraint": "not_shaft",
+        "wall_thickness_mm": null,
+        "expected_unverified_geometry": null
+      },
+      "observed": {
+        "stage": "complete",
+        "valid": true,
+        "elapsed_ms": 31582.77,
+        "feature_ms": 20388.18,
+        "dfm_ms": 10986.89,
+        "geometry": {
+          "dominant_plane_gap_mm": 5.08,
+          "faces": 306,
+          "solids": 1,
+          "volume_mm3": 1726618.409,
+          "bbox_mm": [
+            352.096,
+            136.181,
+            263.196
+          ],
+          "surface_types": {
+            "Plane": 75,
+            "Cylinder": 133,
+            "Sphere": 18,
+            "Toroid": 24,
+            "BSplineSurface": 20,
+            "Cone": 36
+          },
+          "length_unit": "in"
+        },
+        "features": {
+          "part_type": "bushing",
+          "component_bolt_patterns": [],
+          "total_cylinders": 106,
+          "cylinder_hole_segments": 27,
+          "coaxial_hole_axes": 23,
+          "ambiguous_cylinders": 0,
+          "merged_split_cylinders": 27,
+          "partial_cylinders": 79,
+          "bolt_pattern_count": 0,
+          "bolt_patterns": [],
+          "central_bore": {
+            "index": 248,
+            "solid_index": 0,
+            "face_indices": [
+              248,
+              249
+            ],
+            "merged_face_count": 2,
+            "radius": 11.112,
+            "diameter": 22.225,
+            "center": [
+              -146.319,
+              -75.692,
+              0.0
+            ],
+            "axis": [
+              1.0,
+              0.0,
+              0.0
+            ],
+            "height": 9.907,
+            "axial_range": [
+              255.129,
+              265.035
+            ],
+            "angular_span_deg": 360.0,
+            "is_full_cylinder": true,
+            "is_partial": false,
+            "radial_sense": "internal",
+            "cylinder_kind": "internal_full",
+            "classification_verified": true,
+            "classification_confidence": "high",
+            "is_hole": true,
+            "central_bore_reference": "part_center",
+            "axis_alignment": 0.999999,
+            "center_distance_3d_mm": 11.1354
+          },
+          "fillet_count": 99,
+          "chamfer_count": 0,
+          "hole_wall_pair_count": 51
+        },
+        "dfm": {
+          "success": true,
+          "score": 0,
+          "confidence": "medium",
+          "unverified_geometry": true,
+          "structural_unverified_geometry": false,
+          "unverified_reasons": [
+            "access_axis_unspecified"
+          ],
+          "structural_unverified_reasons": [],
+          "summary": {
+            "errors": 9,
+            "warnings": 6,
+            "info": 4,
+            "total": 19,
+            "severity_counts": {
+              "critical": 9,
+              "major": 5,
+              "minor": 1,
+              "info": 4
+            },
+            "top_fixes": [
+              {
+                "rule_id": "DFM-01",
+                "severity": "critical",
+                "feature_id": "hole_f124",
+                "suggested_fix": "Increase wall thickness by at least 0.4 mm between hole_f124 and face #197 (move hole inward, reduce diameter, or thicken the local wall to >= 1.5 mm).",
+                "score_impact": 15
+              },
+              {
+                "rule_id": "DFM-01",
+                "severity": "critical",
+                "feature_id": "hole_f168",
+                "suggested_fix": "Increase wall thickness by at least 0.4 mm between hole_f168 and face #194 (move hole inward, reduce diameter, or thicken the local wall to >= 1.5 mm).",
+                "score_impact": 15
+              },
+              {
+                "rule_id": "DFM-01",
+                "severity": "critical",
+                "feature_id": "hole_f302",
+                "suggested_fix": "Increase wall thickness by at least 0.4 mm between hole_f302 and face #22 (move hole inward, reduce diameter, or thicken the local wall to >= 1.5 mm).",
+                "score_impact": 15
+              }
+            ],
+            "score_impact": {
+              "error_penalty": 135,
+              "warning_penalty": 30,
+              "unverified_penalty": 5,
+              "total_penalty": 100
+            }
+          },
+          "rules": {
+            "DFM-01": {
+              "count": 3,
+              "errors": 3,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": 1.107,
+              "max_measured": 1.107
+            },
+            "DFM-02": {
+              "count": 6,
+              "errors": 6,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": 6.02,
+              "max_measured": 13.245
+            },
+            "DFM-03": {
+              "count": 4,
+              "errors": 0,
+              "warnings": 4,
+              "info": 0,
+              "min_measured": 4.032,
+              "max_measured": 4.032
+            },
+            "DFM-04": {
+              "count": 1,
+              "errors": 0,
+              "warnings": 1,
+              "info": 0,
+              "min_measured": 17.0,
+              "max_measured": 17.0
+            },
+            "DFM-05": {
+              "count": 0,
+              "errors": 0,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": null,
+              "max_measured": null
+            },
+            "DFM-06": {
+              "count": 5,
+              "errors": 0,
+              "warnings": 1,
+              "info": 4,
+              "min_measured": 1.0,
+              "max_measured": 2.0
+            }
+          }
+        },
+        "wall_clock_ms": 31751.3
+      },
+      "evaluation": {
+        "verdict": "match",
+        "checked_count": 5,
+        "passed_count": 5,
+        "failed_count": 0,
+        "unverified_criteria": [
+          "chamfers",
+          "unverified_geometry_guard",
+          "wall_thickness_mm"
+        ],
+        "criteria": [
+          {
+            "criterion": "solid_count",
+            "status": "pass",
+            "expected": 1,
+            "observed": 1
+          },
+          {
+            "criterion": "hole_axes_exact",
+            "status": "pass",
+            "expected": "23 (\u00b10)",
+            "observed": 23,
+            "note": "cylinder_hole_segments=27, ambiguous_cyls=0"
+          },
+          {
+            "criterion": "bolt_pattern_count",
+            "status": "pass",
+            "expected": 0,
+            "observed": 0
+          },
+          {
+            "criterion": "fillets",
+            "status": "pass",
+            "expected": ">= 4",
+            "observed": 99
+          },
+          {
+            "criterion": "part_type",
+            "status": "pass",
+            "expected": "!= shaft",
+            "observed": "bushing"
+          }
+        ],
+        "mismatches": []
+      }
+    },
+    {
+      "id": "nist_ftc_08",
+      "filename": "nist_ftc_08_asme1_ap242-e2.stp",
+      "expected_sha256": "7b9283b4288d152fd181d76c39285d7c79fbba34fda1e14a41ac4a983f6d68b3",
+      "observed_sha256": "7b9283b4288d152fd181d76c39285d7c79fbba34fda1e14a41ac4a983f6d68b3",
+      "category": "machined_cover_plate",
+      "is_hard_geometry": false,
+      "ground_truth_source": "NIST official FSI nist_ftc_08_asme1_rc1_fsi.pdf & drawing Views A-B",
+      "manual_notes": "Official FSI exact inventory: 4 main mtg (F2,F3,F21-F22) + 10 PCB mtg (F5-F14) + 2 datum G (F15-F16) + 4 datum H/J/K/L (F17-F20) = 20 full circular hole axes (keyed switch/E-stop cutouts F29-F31 are notched partial arcs).",
+      "expected": {
+        "solid_count": 1,
+        "hole_axes_exact": 20,
+        "hole_axes_min": 20,
+        "hole_axes_tol": 0,
+        "bolt_pattern_count_exact": 0,
+        "bolt_pattern_count_min": null,
+        "bolt_pattern_expected_holes": null,
+        "has_fillets": true,
+        "fillets_min": 4,
+        "has_chamfers": null,
+        "chamfers_min": null,
+        "part_type_constraint": "not_shaft",
+        "wall_thickness_mm": null,
+        "expected_unverified_geometry": false
+      },
+      "observed": {
+        "stage": "complete",
+        "valid": true,
+        "elapsed_ms": 12921.78,
+        "feature_ms": 8437.62,
+        "dfm_ms": 4305.76,
+        "geometry": {
+          "dominant_plane_gap_mm": 3.429,
+          "faces": 247,
+          "solids": 1,
+          "volume_mm3": 503633.021,
+          "bbox_mm": [
+            311.607,
+            222.707,
+            48.291
+          ],
+          "surface_types": {
+            "Plane": 81,
+            "Cylinder": 134,
+            "Toroid": 12,
+            "Sphere": 20
+          },
+          "length_unit": "unknown"
+        },
+        "features": {
+          "part_type": "bracket",
+          "component_bolt_patterns": [],
+          "total_cylinders": 134,
+          "cylinder_hole_segments": 20,
+          "coaxial_hole_axes": 20,
+          "ambiguous_cylinders": 0,
+          "merged_split_cylinders": 0,
+          "partial_cylinders": 114,
+          "bolt_pattern_count": 0,
+          "bolt_patterns": [],
+          "central_bore": null,
+          "fillet_count": 122,
+          "chamfer_count": 0,
+          "hole_wall_pair_count": 38
+        },
+        "dfm": {
+          "success": true,
+          "score": 0,
+          "confidence": "medium",
+          "unverified_geometry": true,
+          "structural_unverified_geometry": false,
+          "unverified_reasons": [
+            "access_axis_unspecified"
+          ],
+          "structural_unverified_reasons": [],
+          "summary": {
+            "errors": 14,
+            "warnings": 1,
+            "info": 0,
+            "total": 15,
+            "severity_counts": {
+              "critical": 14,
+              "major": 0,
+              "minor": 1,
+              "info": 0
+            },
+            "top_fixes": [
+              {
+                "rule_id": "DFM-02",
+                "severity": "critical",
+                "feature_id": "hole_f52",
+                "suggested_fix": "Increase edge clearance at hole_f52 by at least 0.5 mm (to >= 5.4 mm) by shifting the hole away from wall face #28 or widening the local flange.",
+                "score_impact": 15
+              },
+              {
+                "rule_id": "DFM-02",
+                "severity": "critical",
+                "feature_id": "hole_f53",
+                "suggested_fix": "Increase edge clearance at hole_f53 by at least 0.5 mm (to >= 5.4 mm) by shifting the hole away from wall face #51 or widening the local flange.",
+                "score_impact": 15
+              },
+              {
+                "rule_id": "DFM-02",
+                "severity": "critical",
+                "feature_id": "hole_f54",
+                "suggested_fix": "Increase edge clearance at hole_f54 by at least 0.5 mm (to >= 5.4 mm) by shifting the hole away from wall face #47 or widening the local flange.",
+                "score_impact": 15
+              }
+            ],
+            "score_impact": {
+              "error_penalty": 210,
+              "warning_penalty": 5,
+              "unverified_penalty": 5,
+              "total_penalty": 100
+            }
+          },
+          "rules": {
+            "DFM-01": {
+              "count": 0,
+              "errors": 0,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": null,
+              "max_measured": null
+            },
+            "DFM-02": {
+              "count": 14,
+              "errors": 14,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": 4.915,
+              "max_measured": 5.748
+            },
+            "DFM-03": {
+              "count": 0,
+              "errors": 0,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": null,
+              "max_measured": null
+            },
+            "DFM-04": {
+              "count": 1,
+              "errors": 0,
+              "warnings": 1,
+              "info": 0,
+              "min_measured": 32.0,
+              "max_measured": 32.0
+            },
+            "DFM-05": {
+              "count": 0,
+              "errors": 0,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": null,
+              "max_measured": null
+            },
+            "DFM-06": {
+              "count": 0,
+              "errors": 0,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": null,
+              "max_measured": null
+            }
+          }
+        },
+        "wall_clock_ms": 13087.15
+      },
+      "evaluation": {
+        "verdict": "match",
+        "checked_count": 6,
+        "passed_count": 6,
+        "failed_count": 0,
+        "unverified_criteria": [
+          "chamfers",
+          "wall_thickness_mm"
+        ],
+        "criteria": [
+          {
+            "criterion": "solid_count",
+            "status": "pass",
+            "expected": 1,
+            "observed": 1
+          },
+          {
+            "criterion": "hole_axes_exact",
+            "status": "pass",
+            "expected": "20 (\u00b10)",
+            "observed": 20,
+            "note": "cylinder_hole_segments=20, ambiguous_cyls=0"
+          },
+          {
+            "criterion": "bolt_pattern_count",
+            "status": "pass",
+            "expected": 0,
+            "observed": 0
+          },
+          {
+            "criterion": "fillets",
+            "status": "pass",
+            "expected": ">= 4",
+            "observed": 122
+          },
+          {
+            "criterion": "part_type",
+            "status": "pass",
+            "expected": "!= shaft",
+            "observed": "bracket"
+          },
+          {
+            "criterion": "unverified_geometry_guard",
+            "status": "pass",
+            "expected": "structural_unverified=false",
+            "observed": "structural_unverified=False, reasons=[]"
+          }
+        ],
+        "mismatches": []
+      }
+    },
+    {
+      "id": "nist_ftc_09",
+      "filename": "nist_ftc_09_asme1_ap242-e1.stp",
+      "expected_sha256": "f1215fe15a78085a9fa78dd81714caf774b59071be92580b04ebfdc19f52a1bd",
+      "observed_sha256": "f1215fe15a78085a9fa78dd81714caf774b59071be92580b04ebfdc19f52a1bd",
+      "category": "sheet_metal_panel_bracket",
+      "is_hard_geometry": false,
+      "ground_truth_source": "NIST official FSI nist_ftc_09_asme1_rd_fsi.pdf & drawing Views A-D",
+      "manual_notes": "Official FSI exact inventory: 4 corner \u00d80.234 w/ 4x .03x.03 conical chamfers (F14-F17) + 1 \u00d80.750 + 2 \u00d80.221 + 4 \u00d80.250 + 3+3 \u00d80.250 + 3 polar \u00d80.156 + 2 \u00d80.315 + 3 \u00d80.281 + 4 \u00d80.156 = 29 full circular holes (keyed F11 and slots F29-F31 are partial arcs). Sheet thickness = 0.1195 in (3.035 mm).",
+      "expected": {
+        "solid_count": 1,
+        "hole_axes_exact": 29,
+        "hole_axes_min": 29,
+        "hole_axes_tol": 0,
+        "bolt_pattern_count_exact": null,
+        "bolt_pattern_count_min": null,
+        "bolt_pattern_expected_holes": null,
+        "has_fillets": null,
+        "fillets_min": null,
+        "has_chamfers": true,
+        "chamfers_min": 4,
+        "part_type_constraint": "not_shaft",
+        "wall_thickness_mm": 3.035,
+        "expected_unverified_geometry": false
+      },
+      "observed": {
+        "stage": "complete",
+        "valid": true,
+        "elapsed_ms": 7851.36,
+        "feature_ms": 4940.18,
+        "dfm_ms": 2737.06,
+        "geometry": {
+          "dominant_plane_gap_mm": 3.03784,
+          "faces": 163,
+          "solids": 1,
+          "volume_mm3": 137066.109,
+          "bbox_mm": [
+            227.028,
+            5.252,
+            279.4
+          ],
+          "surface_types": {
+            "Cylinder": 92,
+            "Plane": 63,
+            "Cone": 8
+          },
+          "length_unit": "in"
+        },
+        "features": {
+          "part_type": "bushing",
+          "component_bolt_patterns": [],
+          "total_cylinders": 63,
+          "cylinder_hole_segments": 29,
+          "coaxial_hole_axes": 29,
+          "ambiguous_cylinders": 4,
+          "merged_split_cylinders": 29,
+          "partial_cylinders": 34,
+          "bolt_pattern_count": 0,
+          "bolt_patterns": [],
+          "central_bore": {
+            "index": 42,
+            "solid_index": 0,
+            "face_indices": [
+              42,
+              43
+            ],
+            "merged_face_count": 2,
+            "radius": 3.175,
+            "diameter": 6.35,
+            "center": [
+              -0.15,
+              1.519,
+              38.4
+            ],
+            "axis": [
+              0.0,
+              1.0,
+              0.0
+            ],
+            "height": 3.038,
+            "axial_range": [
+              -3.038,
+              0.0
+            ],
+            "angular_span_deg": 360.0,
+            "is_full_cylinder": true,
+            "is_partial": false,
+            "radial_sense": "internal",
+            "cylinder_kind": "internal_full",
+            "classification_verified": true,
+            "classification_confidence": "high",
+            "is_hole": true,
+            "central_bore_reference": "part_center",
+            "axis_alignment": 1.0,
+            "center_distance_3d_mm": 33.9255
+          },
+          "fillet_count": 25,
+          "chamfer_count": 8,
+          "hole_wall_pair_count": 49
+        },
+        "dfm": {
+          "success": true,
+          "score": 85,
+          "confidence": "medium",
+          "unverified_geometry": true,
+          "structural_unverified_geometry": true,
+          "unverified_reasons": [
+            "ambiguous_cylinder_classification",
+            "access_axis_unspecified"
+          ],
+          "structural_unverified_reasons": [
+            "ambiguous_cylinder_classification"
+          ],
+          "summary": {
+            "errors": 0,
+            "warnings": 1,
+            "info": 0,
+            "total": 1,
+            "severity_counts": {
+              "critical": 0,
+              "major": 0,
+              "minor": 1,
+              "info": 0
+            },
+            "top_fixes": [
+              {
+                "rule_id": "DFM-04",
+                "severity": "minor",
+                "feature_id": "concave_corners_32",
+                "suggested_fix": "Add internal corner fillets (R >= 0.5 mm or matching end-mill radius) or relief cuts along the 32 sharp concave internal edge(s) to reduce tool load and stress concentration.",
+                "score_impact": 5
+              }
+            ],
+            "score_impact": {
+              "error_penalty": 0,
+              "warning_penalty": 5,
+              "unverified_penalty": 15,
+              "total_penalty": 15
+            }
+          },
+          "rules": {
+            "DFM-01": {
+              "count": 0,
+              "errors": 0,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": null,
+              "max_measured": null
+            },
+            "DFM-02": {
+              "count": 0,
+              "errors": 0,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": null,
+              "max_measured": null
+            },
+            "DFM-03": {
+              "count": 0,
+              "errors": 0,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": null,
+              "max_measured": null
+            },
+            "DFM-04": {
+              "count": 1,
+              "errors": 0,
+              "warnings": 1,
+              "info": 0,
+              "min_measured": 32.0,
+              "max_measured": 32.0
+            },
+            "DFM-05": {
+              "count": 0,
+              "errors": 0,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": null,
+              "max_measured": null
+            },
+            "DFM-06": {
+              "count": 0,
+              "errors": 0,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": null,
+              "max_measured": null
+            }
+          }
+        },
+        "wall_clock_ms": 8008.03
+      },
+      "evaluation": {
+        "verdict": "partial",
+        "checked_count": 6,
+        "passed_count": 5,
+        "failed_count": 1,
+        "unverified_criteria": [
+          "bolt_pattern_count",
+          "fillets"
+        ],
+        "criteria": [
+          {
+            "criterion": "solid_count",
+            "status": "pass",
+            "expected": 1,
+            "observed": 1
+          },
+          {
+            "criterion": "hole_axes_exact",
+            "status": "pass",
+            "expected": "29 (\u00b10)",
+            "observed": 29,
+            "note": "cylinder_hole_segments=29, ambiguous_cyls=4"
+          },
+          {
+            "criterion": "chamfers",
+            "status": "pass",
+            "expected": ">= 4",
+            "observed": 8
+          },
+          {
+            "criterion": "part_type",
+            "status": "pass",
+            "expected": "!= shaft",
+            "observed": "bushing"
+          },
+          {
+            "criterion": "unverified_geometry_guard",
+            "status": "fail",
+            "expected": "structural_unverified=false",
+            "observed": "structural_unverified=True, reasons=['ambiguous_cylinder_classification']"
+          },
+          {
+            "criterion": "wall_thickness_mm",
+            "status": "pass",
+            "expected": "3.035 \u00b1 0.25",
+            "observed": 3.03784,
+            "note": "Opposing broad planar faces, independent of hole-edge clearance"
+          }
+        ],
+        "mismatches": [
+          "unverified_geometry_guard: expected structural_unverified=false, observed structural_unverified=True, reasons=['ambiguous_cylinder_classification']"
+        ]
+      }
+    },
+    {
+      "id": "nist_ftc_10",
+      "filename": "nist_ftc_10_asme1_ap242-e2.stp",
+      "expected_sha256": "9d7711f48e81831c5d1838fdac5c11c0de1aa9b61f3c1d67930a7638b3b25e69",
+      "observed_sha256": "9d7711f48e81831c5d1838fdac5c11c0de1aa9b61f3c1d67930a7638b3b25e69",
+      "category": "multi_axis_fluid_manifold",
+      "is_hard_geometry": true,
+      "ground_truth_source": "NIST official FSI nist_ftc_10_asme1_rb_fsi.pdf & drawing Views A-C",
+      "manual_notes": "Official FSI exact inventory: 4 corner \u00d86/\u00d810 CBORE + 3 \u00d83.5 + 8 \u00d82.5 pocket intersecting holes + 2 \u00d85.5 cross-drilled + 3 \u00d83.5 slot boss + 6 M3 + 4 \u00d87/\u00d810 double-ended cross-drilled manifold ports = 30 hole axes. High-stress intersecting cross-drilled cylinders.",
+      "expected": {
+        "solid_count": 1,
+        "hole_axes_exact": 30,
+        "hole_axes_min": 30,
+        "hole_axes_tol": 0,
+        "bolt_pattern_count_exact": 0,
+        "bolt_pattern_count_min": null,
+        "bolt_pattern_expected_holes": null,
+        "has_fillets": true,
+        "fillets_min": 4,
+        "has_chamfers": null,
+        "chamfers_min": null,
+        "part_type_constraint": "not_shaft",
+        "wall_thickness_mm": null,
+        "expected_unverified_geometry": null
+      },
+      "observed": {
+        "stage": "complete",
+        "valid": true,
+        "elapsed_ms": 27229.74,
+        "feature_ms": 17788.13,
+        "dfm_ms": 9078.68,
+        "geometry": {
+          "dominant_plane_gap_mm": null,
+          "faces": 282,
+          "solids": 1,
+          "volume_mm3": 188171.218,
+          "bbox_mm": [
+            159.483,
+            31.659,
+            76.483
+          ],
+          "surface_types": {
+            "Plane": 57,
+            "Cylinder": 159,
+            "Toroid": 39,
+            "Sphere": 10,
+            "BSplineSurface": 1,
+            "Cone": 16
+          },
+          "length_unit": "mm"
+        },
+        "features": {
+          "part_type": "housing",
+          "component_bolt_patterns": [],
+          "total_cylinders": 117,
+          "cylinder_hole_segments": 42,
+          "coaxial_hole_axes": 30,
+          "ambiguous_cylinders": 14,
+          "merged_split_cylinders": 42,
+          "partial_cylinders": 75,
+          "bolt_pattern_count": 0,
+          "bolt_patterns": [],
+          "central_bore": null,
+          "fillet_count": 100,
+          "chamfer_count": 0,
+          "hole_wall_pair_count": 81
+        },
+        "dfm": {
+          "success": true,
+          "score": 0,
+          "confidence": "medium",
+          "unverified_geometry": true,
+          "structural_unverified_geometry": true,
+          "unverified_reasons": [
+            "ambiguous_cylinder_classification",
+            "access_axis_unspecified"
+          ],
+          "structural_unverified_reasons": [
+            "ambiguous_cylinder_classification"
+          ],
+          "summary": {
+            "errors": 29,
+            "warnings": 34,
+            "info": 26,
+            "total": 89,
+            "severity_counts": {
+              "critical": 29,
+              "major": 33,
+              "minor": 1,
+              "info": 26
+            },
+            "top_fixes": [
+              {
+                "rule_id": "DFM-01",
+                "severity": "critical",
+                "feature_id": "hole_f220",
+                "suggested_fix": "Increase wall thickness by at least 0.5 mm between hole_f220 and face #29 (move hole inward, reduce diameter, or thicken the local wall to >= 1.5 mm).",
+                "score_impact": 15
+              },
+              {
+                "rule_id": "DFM-01",
+                "severity": "critical",
+                "feature_id": "hole_f221",
+                "suggested_fix": "Increase wall thickness by at least 0.2 mm between hole_f221 and face #27 (move hole inward, reduce diameter, or thicken the local wall to >= 1.5 mm).",
+                "score_impact": 15
+              },
+              {
+                "rule_id": "DFM-01",
+                "severity": "critical",
+                "feature_id": "hole_f238",
+                "suggested_fix": "Increase wall thickness by at least 0.3 mm between hole_f238 and face #261 (move hole inward, reduce diameter, or thicken the local wall to >= 1.5 mm).",
+                "score_impact": 15
+              }
+            ],
+            "score_impact": {
+              "error_penalty": 435,
+              "warning_penalty": 170,
+              "unverified_penalty": 15,
+              "total_penalty": 100
+            }
+          },
+          "rules": {
+            "DFM-01": {
+              "count": 23,
+              "errors": 8,
+              "warnings": 15,
+              "info": 0,
+              "min_measured": 1.021,
+              "max_measured": 2.25
+            },
+            "DFM-02": {
+              "count": 21,
+              "errors": 21,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": 1.021,
+              "max_measured": 6.0
+            },
+            "DFM-03": {
+              "count": 26,
+              "errors": 0,
+              "warnings": 12,
+              "info": 14,
+              "min_measured": 0.0,
+              "max_measured": 2.27
+            },
+            "DFM-04": {
+              "count": 1,
+              "errors": 0,
+              "warnings": 1,
+              "info": 0,
+              "min_measured": 8.0,
+              "max_measured": 8.0
+            },
+            "DFM-05": {
+              "count": 5,
+              "errors": 0,
+              "warnings": 5,
+              "info": 0,
+              "min_measured": 6.364,
+              "max_measured": 7.857
+            },
+            "DFM-06": {
+              "count": 13,
+              "errors": 0,
+              "warnings": 1,
+              "info": 12,
+              "min_measured": 1.0,
+              "max_measured": 1.0
+            }
+          }
+        },
+        "wall_clock_ms": 27417.41
+      },
+      "evaluation": {
+        "verdict": "match",
+        "checked_count": 5,
+        "passed_count": 5,
+        "failed_count": 0,
+        "unverified_criteria": [
+          "chamfers",
+          "unverified_geometry_guard",
+          "wall_thickness_mm"
+        ],
+        "criteria": [
+          {
+            "criterion": "solid_count",
+            "status": "pass",
+            "expected": 1,
+            "observed": 1
+          },
+          {
+            "criterion": "hole_axes_exact",
+            "status": "pass",
+            "expected": "30 (\u00b10)",
+            "observed": 30,
+            "note": "cylinder_hole_segments=42, ambiguous_cyls=14"
+          },
+          {
+            "criterion": "bolt_pattern_count",
+            "status": "pass",
+            "expected": 0,
+            "observed": 0
+          },
+          {
+            "criterion": "fillets",
+            "status": "pass",
+            "expected": ">= 4",
+            "observed": 100
+          },
+          {
+            "criterion": "part_type",
+            "status": "pass",
+            "expected": "!= shaft",
+            "observed": "housing"
+          }
+        ],
+        "mismatches": []
+      }
+    },
+    {
+      "id": "nist_ftc_11",
+      "filename": "nist_ftc_11_asme1_ap242-e2.stp",
+      "expected_sha256": "20a92edf514ae0989d556f9c7b9f065aed741cfbb361b7fe4cb7938a1eb5c232",
+      "observed_sha256": "20a92edf514ae0989d556f9c7b9f065aed741cfbb361b7fe4cb7938a1eb5c232",
+      "category": "toroidal_seal_ring",
+      "is_hard_geometry": true,
+      "ground_truth_source": "NIST official FSI nist_ftc_11_asme1_rb_fsi.pdf & Section View B",
+      "manual_notes": "Recessed elastomeric ring (\u00d863 OD, \u00d832 ID, 3.0 mm height, 1.93 mm web thickness). Official FSI specifies F2/F3 are inner/outer Toroid major diameters (2X R1.5), not cylinders, so cylindrical hole count is geometry-dependent (left unverified); 0 bolt patterns, >=2 toroidal fillets, 0 chamfers.",
+      "expected": {
+        "solid_count": 1,
+        "hole_axes_exact": null,
+        "hole_axes_min": 0,
+        "hole_axes_tol": 0,
+        "bolt_pattern_count_exact": 0,
+        "bolt_pattern_count_min": null,
+        "bolt_pattern_expected_holes": null,
+        "has_fillets": true,
+        "fillets_min": 2,
+        "has_chamfers": false,
+        "chamfers_min": null,
+        "part_type_constraint": "not_shaft",
+        "wall_thickness_mm": 1.93,
+        "expected_unverified_geometry": false
+      },
+      "observed": {
+        "stage": "complete",
+        "valid": true,
+        "elapsed_ms": 1079.36,
+        "feature_ms": 360.15,
+        "dfm_ms": 670.64,
+        "geometry": {
+          "dominant_plane_gap_mm": 1.93,
+          "faces": 42,
+          "solids": 1,
+          "volume_mm3": 5135.058,
+          "bbox_mm": [
+            68.191,
+            68.191,
+            3.0
+          ],
+          "surface_types": {
+            "Plane": 26,
+            "Cylinder": 12,
+            "Toroid": 4
+          },
+          "length_unit": "mm"
+        },
+        "features": {
+          "part_type": "bushing",
+          "component_bolt_patterns": [],
+          "total_cylinders": 12,
+          "cylinder_hole_segments": 1,
+          "coaxial_hole_axes": 1,
+          "ambiguous_cylinders": 0,
+          "merged_split_cylinders": 0,
+          "partial_cylinders": 10,
+          "bolt_pattern_count": 0,
+          "bolt_patterns": [],
+          "central_bore": {
+            "index": 5,
+            "face_indices": [
+              5
+            ],
+            "merged_face_count": 1,
+            "radius": 16.0,
+            "diameter": 32.0,
+            "center": [
+              0.0,
+              0.0,
+              -0.75
+            ],
+            "axis": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "height": 1.5,
+            "axial_range": [
+              -1.5,
+              0.0
+            ],
+            "angular_span_deg": 360.0,
+            "is_full_cylinder": true,
+            "is_partial": false,
+            "radial_sense": "internal",
+            "cylinder_kind": "internal_full",
+            "classification_verified": true,
+            "classification_confidence": "high",
+            "is_hole": true,
+            "solid_index": 0,
+            "central_bore_reference": "part_center",
+            "axis_alignment": 1.0,
+            "center_distance_3d_mm": 0.0083
+          },
+          "fillet_count": 14,
+          "chamfer_count": 0,
+          "hole_wall_pair_count": 2
+        },
+        "dfm": {
+          "success": true,
+          "score": 95,
+          "confidence": "medium",
+          "unverified_geometry": true,
+          "structural_unverified_geometry": false,
+          "unverified_reasons": [
+            "access_axis_unspecified"
+          ],
+          "structural_unverified_reasons": [],
+          "summary": {
+            "errors": 0,
+            "warnings": 1,
+            "info": 0,
+            "total": 1,
+            "severity_counts": {
+              "critical": 0,
+              "major": 0,
+              "minor": 1,
+              "info": 0
+            },
+            "top_fixes": [
+              {
+                "rule_id": "DFM-04",
+                "severity": "minor",
+                "feature_id": "concave_corners_22",
+                "suggested_fix": "Add internal corner fillets (R >= 0.5 mm or matching end-mill radius) or relief cuts along the 22 sharp concave internal edge(s) to reduce tool load and stress concentration.",
+                "score_impact": 5
+              }
+            ],
+            "score_impact": {
+              "error_penalty": 0,
+              "warning_penalty": 5,
+              "unverified_penalty": 5,
+              "total_penalty": 5
+            }
+          },
+          "rules": {
+            "DFM-01": {
+              "count": 0,
+              "errors": 0,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": null,
+              "max_measured": null
+            },
+            "DFM-02": {
+              "count": 0,
+              "errors": 0,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": null,
+              "max_measured": null
+            },
+            "DFM-03": {
+              "count": 0,
+              "errors": 0,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": null,
+              "max_measured": null
+            },
+            "DFM-04": {
+              "count": 1,
+              "errors": 0,
+              "warnings": 1,
+              "info": 0,
+              "min_measured": 22.0,
+              "max_measured": 22.0
+            },
+            "DFM-05": {
+              "count": 0,
+              "errors": 0,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": null,
+              "max_measured": null
+            },
+            "DFM-06": {
+              "count": 0,
+              "errors": 0,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": null,
+              "max_measured": null
+            }
+          }
+        },
+        "wall_clock_ms": 1232.81
+      },
+      "evaluation": {
+        "verdict": "match",
+        "checked_count": 7,
+        "passed_count": 7,
+        "failed_count": 0,
+        "unverified_criteria": [
+          "hole_axes"
+        ],
+        "criteria": [
+          {
+            "criterion": "solid_count",
+            "status": "pass",
+            "expected": 1,
+            "observed": 1
+          },
+          {
+            "criterion": "bolt_pattern_count",
+            "status": "pass",
+            "expected": 0,
+            "observed": 0
+          },
+          {
+            "criterion": "fillets",
+            "status": "pass",
+            "expected": ">= 2",
+            "observed": 14
+          },
+          {
+            "criterion": "chamfers",
+            "status": "pass",
+            "expected": 0,
+            "observed": 0
+          },
+          {
+            "criterion": "part_type",
+            "status": "pass",
+            "expected": "!= shaft",
+            "observed": "bushing"
+          },
+          {
+            "criterion": "unverified_geometry_guard",
+            "status": "pass",
+            "expected": "structural_unverified=false",
+            "observed": "structural_unverified=False, reasons=[]"
+          },
+          {
+            "criterion": "wall_thickness_mm",
+            "status": "pass",
+            "expected": "1.93 \u00b1 0.25",
+            "observed": 1.93,
+            "note": "Opposing broad planar faces, independent of hole-edge clearance"
+          }
+        ],
+        "mismatches": []
+      }
+    },
+    {
+      "id": "freecad_as1_ac_214",
+      "filename": "freecad_as1_ac_214.stp",
+      "expected_sha256": "1bb1a0e55dc4a0169e329529eb520596690f8745077c1bdd2f9fa41fa5a2aa95",
+      "observed_sha256": "1bb1a0e55dc4a0169e329529eb520596690f8745077c1bdd2f9fa41fa5a2aa95",
+      "category": "multi_solid_assembly",
+      "is_hard_geometry": true,
+      "ground_truth_source": "Independent 4-view orthographic wireframe freecad_as1_ac_214.stp.svg.png + ISO CAx-IF AS1 assembly structure",
+      "manual_notes": "18-solid assembly (base plate, 2 L-brackets, 6 bolts, 6 nuts, 1 rod, 2 rod nuts; pure Plane+Cylinder faces, 0 fillets, 0 chamfers). Must trigger multi-solid unverified_geometry warning and never score 100.",
+      "expected": {
+        "solid_count": 18,
+        "hole_axes_exact": null,
+        "hole_axes_min": 8,
+        "hole_axes_tol": 0,
+        "bolt_pattern_count_exact": 0,
+        "bolt_pattern_count_min": null,
+        "bolt_pattern_expected_holes": null,
+        "has_fillets": false,
+        "fillets_min": null,
+        "has_chamfers": false,
+        "chamfers_min": null,
+        "part_type_constraint": "not_shaft",
+        "wall_thickness_mm": null,
+        "expected_unverified_geometry": true
+      },
+      "observed": {
+        "stage": "complete",
+        "valid": true,
+        "elapsed_ms": 1670.27,
+        "feature_ms": 1286.91,
+        "dfm_ms": 349.27,
+        "geometry": {
+          "dominant_plane_gap_mm": null,
+          "faces": 160,
+          "solids": 18,
+          "volume_mm3": 765931.746,
+          "bbox_mm": [
+            200.0,
+            150.0,
+            87.0
+          ],
+          "surface_types": {
+            "Cylinder": 70,
+            "Plane": 90
+          },
+          "length_unit": "mm"
+        },
+        "features": {
+          "part_type": "assembly",
+          "component_bolt_patterns": [
+            {
+              "solid_index": 0,
+              "count": 3,
+              "pcd_mm": 30.0
+            },
+            {
+              "solid_index": 0,
+              "count": 3,
+              "pcd_mm": 30.0
+            },
+            {
+              "solid_index": 1,
+              "count": 3,
+              "pcd_mm": 30.0
+            },
+            {
+              "solid_index": 8,
+              "count": 3,
+              "pcd_mm": 30.0
+            }
+          ],
+          "total_cylinders": 35,
+          "cylinder_hole_segments": 22,
+          "coaxial_hole_axes": 22,
+          "ambiguous_cylinders": 0,
+          "merged_split_cylinders": 35,
+          "partial_cylinders": 0,
+          "bolt_pattern_count": 0,
+          "bolt_patterns": [],
+          "central_bore": null,
+          "fillet_count": 0,
+          "chamfer_count": 0,
+          "hole_wall_pair_count": 28
+        },
+        "dfm": {
+          "success": true,
+          "score": 0,
+          "confidence": "low",
+          "unverified_geometry": true,
+          "structural_unverified_geometry": true,
+          "unverified_reasons": [
+            "multiple_solids",
+            "access_axis_unspecified"
+          ],
+          "structural_unverified_reasons": [
+            "multiple_solids"
+          ],
+          "summary": {
+            "errors": 14,
+            "warnings": 1,
+            "info": 0,
+            "total": 15,
+            "severity_counts": {
+              "critical": 14,
+              "major": 0,
+              "minor": 1,
+              "info": 0
+            },
+            "top_fixes": [
+              {
+                "rule_id": "DFM-02",
+                "severity": "critical",
+                "feature_id": "hole_f102",
+                "suggested_fix": "Increase edge clearance at hole_f102 by at least 7.5 mm (to >= 10.0 mm) by shifting the hole away from wall face #105 or widening the local flange.",
+                "score_impact": 15
+              },
+              {
+                "rule_id": "DFM-02",
+                "severity": "critical",
+                "feature_id": "hole_f117",
+                "suggested_fix": "Increase edge clearance at hole_f117 by at least 7.5 mm (to >= 10.0 mm) by shifting the hole away from wall face #120 or widening the local flange.",
+                "score_impact": 15
+              },
+              {
+                "rule_id": "DFM-02",
+                "severity": "critical",
+                "feature_id": "hole_f132",
+                "suggested_fix": "Increase edge clearance at hole_f132 by at least 7.5 mm (to >= 10.0 mm) by shifting the hole away from wall face #137 or widening the local flange.",
+                "score_impact": 15
+              }
+            ],
+            "score_impact": {
+              "error_penalty": 210,
+              "warning_penalty": 5,
+              "unverified_penalty": 25,
+              "total_penalty": 100
+            }
+          },
+          "rules": {
+            "DFM-01": {
+              "count": 0,
+              "errors": 0,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": null,
+              "max_measured": null
+            },
+            "DFM-02": {
+              "count": 14,
+              "errors": 14,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": 2.5,
+              "max_measured": 5.0
+            },
+            "DFM-03": {
+              "count": 0,
+              "errors": 0,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": null,
+              "max_measured": null
+            },
+            "DFM-04": {
+              "count": 1,
+              "errors": 0,
+              "warnings": 1,
+              "info": 0,
+              "min_measured": 2.0,
+              "max_measured": 2.0
+            },
+            "DFM-05": {
+              "count": 0,
+              "errors": 0,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": null,
+              "max_measured": null
+            },
+            "DFM-06": {
+              "count": 0,
+              "errors": 0,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": null,
+              "max_measured": null
+            }
+          }
+        },
+        "wall_clock_ms": 1825.05
+      },
+      "evaluation": {
+        "verdict": "match",
+        "checked_count": 7,
+        "passed_count": 7,
+        "failed_count": 0,
+        "unverified_criteria": [
+          "wall_thickness_mm"
+        ],
+        "criteria": [
+          {
+            "criterion": "solid_count",
+            "status": "pass",
+            "expected": 18,
+            "observed": 18
+          },
+          {
+            "criterion": "hole_axes_min",
+            "status": "pass",
+            "expected": ">= 8",
+            "observed": 22,
+            "note": "cylinder_hole_segments=22"
+          },
+          {
+            "criterion": "bolt_pattern_count",
+            "status": "pass",
+            "expected": 0,
+            "observed": 0
+          },
+          {
+            "criterion": "fillets",
+            "status": "pass",
+            "expected": 0,
+            "observed": 0
+          },
+          {
+            "criterion": "chamfers",
+            "status": "pass",
+            "expected": 0,
+            "observed": 0
+          },
+          {
+            "criterion": "part_type",
+            "status": "pass",
+            "expected": "!= shaft",
+            "observed": "assembly"
+          },
+          {
+            "criterion": "unverified_geometry_guard",
+            "status": "pass",
+            "expected": "structural_unverified=true & score<100",
+            "observed": "structural_unverified=True, score=0, reasons=['multiple_solids']"
+          }
+        ],
+        "mismatches": []
+      }
+    },
+    {
+      "id": "freecad_schenkel",
+      "filename": "freecad_schenkel.stp",
+      "expected_sha256": "69df4cb83831b2e0b9e9d7a04c72c893c6dcc82f2c18c4dd2f3280144a6c8088",
+      "observed_sha256": "69df4cb83831b2e0b9e9d7a04c72c893c6dcc82f2c18c4dd2f3280144a6c8088",
+      "category": "curved_calibration_bracket",
+      "is_hard_geometry": true,
+      "ground_truth_source": "Independent 4-view orthographic wireframe freecad_schenkel.stp.svg.png",
+      "manual_notes": "155x155x20 mm triangular bracket with embossed V.1.1-Z text, 3 rounded cutouts, SurfaceOfExtrusion + SurfaceOfRevolution + 11 Toroids + 12 Spheres. Exact small-feature hole count unverified from wireframe.",
+      "expected": {
+        "solid_count": 1,
+        "hole_axes_exact": null,
+        "hole_axes_min": 0,
+        "hole_axes_tol": 0,
+        "bolt_pattern_count_exact": 0,
+        "bolt_pattern_count_min": null,
+        "bolt_pattern_expected_holes": null,
+        "has_fillets": true,
+        "fillets_min": 4,
+        "has_chamfers": null,
+        "chamfers_min": null,
+        "part_type_constraint": "not_shaft",
+        "wall_thickness_mm": null,
+        "expected_unverified_geometry": null
+      },
+      "observed": {
+        "stage": "complete",
+        "valid": true,
+        "elapsed_ms": 25450.96,
+        "feature_ms": 5586.16,
+        "dfm_ms": 19696.46,
+        "geometry": {
+          "dominant_plane_gap_mm": 10.0,
+          "faces": 409,
+          "solids": 1,
+          "volume_mm3": 121134.116,
+          "bbox_mm": [
+            155.0,
+            155.0,
+            20.0
+          ],
+          "surface_types": {
+            "Plane": 301,
+            "SurfaceOfExtrusion": 1,
+            "Cylinder": 74,
+            "Toroid": 11,
+            "SurfaceOfRevolution": 4,
+            "Sphere": 12,
+            "Cone": 6
+          },
+          "length_unit": "mm"
+        },
+        "features": {
+          "part_type": "bracket",
+          "component_bolt_patterns": [],
+          "total_cylinders": 59,
+          "cylinder_hole_segments": 9,
+          "coaxial_hole_axes": 9,
+          "ambiguous_cylinders": 0,
+          "merged_split_cylinders": 15,
+          "partial_cylinders": 44,
+          "bolt_pattern_count": 0,
+          "bolt_patterns": [],
+          "central_bore": null,
+          "fillet_count": 54,
+          "chamfer_count": 2,
+          "hole_wall_pair_count": 21
+        },
+        "dfm": {
+          "success": true,
+          "score": 0,
+          "confidence": "medium",
+          "unverified_geometry": true,
+          "structural_unverified_geometry": false,
+          "unverified_reasons": [
+            "access_axis_unspecified"
+          ],
+          "structural_unverified_reasons": [],
+          "summary": {
+            "errors": 9,
+            "warnings": 11,
+            "info": 0,
+            "total": 20,
+            "severity_counts": {
+              "critical": 9,
+              "major": 10,
+              "minor": 1,
+              "info": 0
+            },
+            "top_fixes": [
+              {
+                "rule_id": "DFM-01",
+                "severity": "critical",
+                "feature_id": "hole_f104",
+                "suggested_fix": "Increase wall thickness by at least 0.1 mm between hole_f104 and face #199 (move hole inward, reduce diameter, or thicken the local wall to >= 1.5 mm).",
+                "score_impact": 15
+              },
+              {
+                "rule_id": "DFM-01",
+                "severity": "critical",
+                "feature_id": "hole_f94",
+                "suggested_fix": "Increase wall thickness by at least 1.1 mm between hole_f94 and face #199 (move hole inward, reduce diameter, or thicken the local wall to >= 1.5 mm).",
+                "score_impact": 15
+              },
+              {
+                "rule_id": "DFM-01",
+                "severity": "critical",
+                "feature_id": "hole_f96",
+                "suggested_fix": "Increase wall thickness by at least 0.1 mm between hole_f96 and face #199 (move hole inward, reduce diameter, or thicken the local wall to >= 1.5 mm).",
+                "score_impact": 15
+              }
+            ],
+            "score_impact": {
+              "error_penalty": 135,
+              "warning_penalty": 55,
+              "unverified_penalty": 5,
+              "total_penalty": 100
+            }
+          },
+          "rules": {
+            "DFM-01": {
+              "count": 7,
+              "errors": 3,
+              "warnings": 4,
+              "info": 0,
+              "min_measured": 0.351,
+              "max_measured": 2.152
+            },
+            "DFM-02": {
+              "count": 6,
+              "errors": 6,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": 0.351,
+              "max_measured": 2.0
+            },
+            "DFM-03": {
+              "count": 4,
+              "errors": 0,
+              "warnings": 4,
+              "info": 0,
+              "min_measured": 1.5,
+              "max_measured": 2.071
+            },
+            "DFM-04": {
+              "count": 1,
+              "errors": 0,
+              "warnings": 1,
+              "info": 0,
+              "min_measured": 271.0,
+              "max_measured": 271.0
+            },
+            "DFM-05": {
+              "count": 1,
+              "errors": 0,
+              "warnings": 1,
+              "info": 0,
+              "min_measured": 10.0,
+              "max_measured": 10.0
+            },
+            "DFM-06": {
+              "count": 1,
+              "errors": 0,
+              "warnings": 1,
+              "info": 0,
+              "min_measured": 26.0,
+              "max_measured": 26.0
+            }
+          }
+        },
+        "wall_clock_ms": 25610.94
+      },
+      "evaluation": {
+        "verdict": "match",
+        "checked_count": 4,
+        "passed_count": 4,
+        "failed_count": 0,
+        "unverified_criteria": [
+          "hole_axes",
+          "chamfers",
+          "unverified_geometry_guard",
+          "wall_thickness_mm"
+        ],
+        "criteria": [
+          {
+            "criterion": "solid_count",
+            "status": "pass",
+            "expected": 1,
+            "observed": 1
+          },
+          {
+            "criterion": "bolt_pattern_count",
+            "status": "pass",
+            "expected": 0,
+            "observed": 0
+          },
+          {
+            "criterion": "fillets",
+            "status": "pass",
+            "expected": ">= 4",
+            "observed": 54
+          },
+          {
+            "criterion": "part_type",
+            "status": "pass",
+            "expected": "!= shaft",
+            "observed": "bracket"
+          }
+        ],
+        "mismatches": []
+      }
+    },
+    {
+      "id": "occt_linkrods",
+      "filename": "occt_linkrods.step",
+      "expected_sha256": "3674e4b01ee0e983c81ed170f0574cda201ad08e0f7b46e05e4f4613400fd5f7",
+      "observed_sha256": "3674e4b01ee0e983c81ed170f0574cda201ad08e0f7b46e05e4f4613400fd5f7",
+      "category": "freeform_nurbs_linkrod",
+      "is_hard_geometry": true,
+      "ground_truth_source": "Independent 4-view orthographic wireframe occt_linkrods.step.svg.png",
+      "manual_notes": "S-curved connecting linkrod with 18/37 BSplineSurface freeform faces (48.6%) and exactly 2 parallel end bores along Z. Tiny model scale (5.11x1.62x2.00 mm) plus dominant BSpline surfaces must flag freeform unverified_geometry.",
+      "expected": {
+        "solid_count": 1,
+        "hole_axes_exact": 2,
+        "hole_axes_min": 2,
+        "hole_axes_tol": 0,
+        "bolt_pattern_count_exact": 0,
+        "bolt_pattern_count_min": null,
+        "bolt_pattern_expected_holes": null,
+        "has_fillets": true,
+        "fillets_min": 2,
+        "has_chamfers": false,
+        "chamfers_min": null,
+        "part_type_constraint": "not_shaft",
+        "wall_thickness_mm": null,
+        "expected_unverified_geometry": true
+      },
+      "observed": {
+        "stage": "complete",
+        "valid": true,
+        "elapsed_ms": 3255.54,
+        "feature_ms": 2265.68,
+        "dfm_ms": 722.93,
+        "geometry": {
+          "dominant_plane_gap_mm": 1.0,
+          "faces": 37,
+          "solids": 1,
+          "volume_mm3": 3.847,
+          "bbox_mm": [
+            5.115,
+            1.624,
+            2.0
+          ],
+          "surface_types": {
+            "Toroid": 9,
+            "Cylinder": 4,
+            "Plane": 6,
+            "BSplineSurface": 18
+          },
+          "length_unit": "mm"
+        },
+        "features": {
+          "part_type": "housing",
+          "component_bolt_patterns": [],
+          "total_cylinders": 4,
+          "cylinder_hole_segments": 2,
+          "coaxial_hole_axes": 2,
+          "ambiguous_cylinders": 0,
+          "merged_split_cylinders": 0,
+          "partial_cylinders": 0,
+          "bolt_pattern_count": 0,
+          "bolt_patterns": [],
+          "central_bore": null,
+          "fillet_count": 9,
+          "chamfer_count": 0,
+          "hole_wall_pair_count": 4
+        },
+        "dfm": {
+          "success": true,
+          "score": 40,
+          "confidence": "low",
+          "unverified_geometry": true,
+          "structural_unverified_geometry": true,
+          "unverified_reasons": [
+            "excessive_freeform_surfaces",
+            "access_axis_unspecified"
+          ],
+          "structural_unverified_reasons": [
+            "excessive_freeform_surfaces"
+          ],
+          "summary": {
+            "errors": 4,
+            "warnings": 0,
+            "info": 0,
+            "total": 4,
+            "severity_counts": {
+              "critical": 4,
+              "major": 0,
+              "minor": 0,
+              "info": 0
+            },
+            "top_fixes": [
+              {
+                "rule_id": "DFM-01",
+                "severity": "critical",
+                "feature_id": "hole_f10",
+                "suggested_fix": "Increase wall thickness by at least 1.4 mm between hole_f10 and face #5 (move hole inward, reduce diameter, or thicken the local wall to >= 1.5 mm).",
+                "score_impact": 15
+              },
+              {
+                "rule_id": "DFM-01",
+                "severity": "critical",
+                "feature_id": "hole_f11",
+                "suggested_fix": "Increase wall thickness by at least 1.4 mm between hole_f11 and face #0 (move hole inward, reduce diameter, or thicken the local wall to >= 1.5 mm).",
+                "score_impact": 15
+              },
+              {
+                "rule_id": "DFM-02",
+                "severity": "critical",
+                "feature_id": "hole_f10",
+                "suggested_fix": "Increase edge clearance at hole_f10 by at least 0.9 mm (to >= 1.0 mm) by shifting the hole away from wall face #5 or widening the local flange.",
+                "score_impact": 15
+              }
+            ],
+            "score_impact": {
+              "error_penalty": 60,
+              "warning_penalty": 0,
+              "unverified_penalty": 25,
+              "total_penalty": 60
+            }
+          },
+          "rules": {
+            "DFM-01": {
+              "count": 2,
+              "errors": 2,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": 0.05,
+              "max_measured": 0.108
+            },
+            "DFM-02": {
+              "count": 2,
+              "errors": 2,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": 0.05,
+              "max_measured": 0.108
+            },
+            "DFM-03": {
+              "count": 0,
+              "errors": 0,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": null,
+              "max_measured": null
+            },
+            "DFM-04": {
+              "count": 0,
+              "errors": 0,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": null,
+              "max_measured": null
+            },
+            "DFM-05": {
+              "count": 0,
+              "errors": 0,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": null,
+              "max_measured": null
+            },
+            "DFM-06": {
+              "count": 0,
+              "errors": 0,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": null,
+              "max_measured": null
+            }
+          }
+        },
+        "wall_clock_ms": 3483.62
+      },
+      "evaluation": {
+        "verdict": "match",
+        "checked_count": 7,
+        "passed_count": 7,
+        "failed_count": 0,
+        "unverified_criteria": [
+          "wall_thickness_mm"
+        ],
+        "criteria": [
+          {
+            "criterion": "solid_count",
+            "status": "pass",
+            "expected": 1,
+            "observed": 1
+          },
+          {
+            "criterion": "hole_axes_exact",
+            "status": "pass",
+            "expected": "2 (\u00b10)",
+            "observed": 2,
+            "note": "cylinder_hole_segments=2, ambiguous_cyls=0"
+          },
+          {
+            "criterion": "bolt_pattern_count",
+            "status": "pass",
+            "expected": 0,
+            "observed": 0
+          },
+          {
+            "criterion": "fillets",
+            "status": "pass",
+            "expected": ">= 2",
+            "observed": 9
+          },
+          {
+            "criterion": "chamfers",
+            "status": "pass",
+            "expected": 0,
+            "observed": 0
+          },
+          {
+            "criterion": "part_type",
+            "status": "pass",
+            "expected": "!= shaft",
+            "observed": "housing"
+          },
+          {
+            "criterion": "unverified_geometry_guard",
+            "status": "pass",
+            "expected": "structural_unverified=true & score<100",
+            "observed": "structural_unverified=True, score=40, reasons=['excessive_freeform_surfaces']"
+          }
+        ],
+        "mismatches": []
+      }
+    },
+    {
+      "id": "occt_screw",
+      "filename": "occt_screw.step",
+      "expected_sha256": "4b3649a4f5c4f05c7a06a402a91fe2fd7e3cba1615520fbd8c62a62610ad3e69",
+      "observed_sha256": "4b3649a4f5c4f05c7a06a402a91fe2fd7e3cba1615520fbd8c62a62610ad3e69",
+      "category": "shaft_fastener",
+      "is_hard_geometry": false,
+      "ground_truth_source": "Independent 4-view orthographic wireframe occt_screw.step.svg.png",
+      "manual_notes": "Slotted countersunk screw (\u00d820 head x 42.3 mm length, L/D = 2.115): 0 internal holes, 0 bolt patterns, conical tip chamfer + countersunk head cone, cylindrical shaft shank.",
+      "expected": {
+        "solid_count": 1,
+        "hole_axes_exact": 0,
+        "hole_axes_min": 0,
+        "hole_axes_tol": 0,
+        "bolt_pattern_count_exact": 0,
+        "bolt_pattern_count_min": null,
+        "bolt_pattern_expected_holes": null,
+        "has_fillets": null,
+        "fillets_min": null,
+        "has_chamfers": true,
+        "chamfers_min": 1,
+        "part_type_constraint": "shaft",
+        "wall_thickness_mm": null,
+        "expected_unverified_geometry": false
+      },
+      "observed": {
+        "stage": "complete",
+        "valid": true,
+        "elapsed_ms": 152.7,
+        "feature_ms": 50.65,
+        "dfm_ms": 92.39,
+        "geometry": {
+          "dominant_plane_gap_mm": null,
+          "faces": 10,
+          "solids": 1,
+          "volume_mm3": 3788.271,
+          "bbox_mm": [
+            20.0,
+            20.0,
+            42.3
+          ],
+          "surface_types": {
+            "Plane": 4,
+            "Toroid": 3,
+            "Cone": 2,
+            "Cylinder": 1
+          },
+          "length_unit": "mm"
+        },
+        "features": {
+          "part_type": "shaft",
+          "component_bolt_patterns": [],
+          "total_cylinders": 1,
+          "cylinder_hole_segments": 0,
+          "coaxial_hole_axes": 0,
+          "ambiguous_cylinders": 0,
+          "merged_split_cylinders": 0,
+          "partial_cylinders": 0,
+          "bolt_pattern_count": 0,
+          "bolt_patterns": [],
+          "central_bore": null,
+          "fillet_count": 0,
+          "chamfer_count": 1,
+          "hole_wall_pair_count": 0
+        },
+        "dfm": {
+          "success": true,
+          "score": 95,
+          "confidence": "medium",
+          "unverified_geometry": true,
+          "structural_unverified_geometry": false,
+          "unverified_reasons": [
+            "access_axis_unspecified"
+          ],
+          "structural_unverified_reasons": [],
+          "summary": {
+            "errors": 0,
+            "warnings": 1,
+            "info": 0,
+            "total": 1,
+            "severity_counts": {
+              "critical": 0,
+              "major": 0,
+              "minor": 1,
+              "info": 0
+            },
+            "top_fixes": [
+              {
+                "rule_id": "DFM-04",
+                "severity": "minor",
+                "feature_id": "concave_corners_2",
+                "suggested_fix": "Add internal corner fillets (R >= 0.5 mm or matching end-mill radius) or relief cuts along the 2 sharp concave internal edge(s) to reduce tool load and stress concentration.",
+                "score_impact": 5
+              }
+            ],
+            "score_impact": {
+              "error_penalty": 0,
+              "warning_penalty": 5,
+              "unverified_penalty": 5,
+              "total_penalty": 5
+            }
+          },
+          "rules": {
+            "DFM-01": {
+              "count": 0,
+              "errors": 0,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": null,
+              "max_measured": null
+            },
+            "DFM-02": {
+              "count": 0,
+              "errors": 0,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": null,
+              "max_measured": null
+            },
+            "DFM-03": {
+              "count": 0,
+              "errors": 0,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": null,
+              "max_measured": null
+            },
+            "DFM-04": {
+              "count": 1,
+              "errors": 0,
+              "warnings": 1,
+              "info": 0,
+              "min_measured": 2.0,
+              "max_measured": 2.0
+            },
+            "DFM-05": {
+              "count": 0,
+              "errors": 0,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": null,
+              "max_measured": null
+            },
+            "DFM-06": {
+              "count": 0,
+              "errors": 0,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": null,
+              "max_measured": null
+            }
+          }
+        },
+        "wall_clock_ms": 300.93
+      },
+      "evaluation": {
+        "verdict": "match",
+        "checked_count": 6,
+        "passed_count": 6,
+        "failed_count": 0,
+        "unverified_criteria": [
+          "fillets",
+          "wall_thickness_mm"
+        ],
+        "criteria": [
+          {
+            "criterion": "solid_count",
+            "status": "pass",
+            "expected": 1,
+            "observed": 1
+          },
+          {
+            "criterion": "hole_axes_exact",
+            "status": "pass",
+            "expected": "0 (\u00b10)",
+            "observed": 0,
+            "note": "cylinder_hole_segments=0, ambiguous_cyls=0"
+          },
+          {
+            "criterion": "bolt_pattern_count",
+            "status": "pass",
+            "expected": 0,
+            "observed": 0
+          },
+          {
+            "criterion": "chamfers",
+            "status": "pass",
+            "expected": ">= 1",
+            "observed": 1
+          },
+          {
+            "criterion": "part_type",
+            "status": "pass",
+            "expected": "shaft",
+            "observed": "shaft"
+          },
+          {
+            "criterion": "unverified_geometry_guard",
+            "status": "pass",
+            "expected": "structural_unverified=false",
+            "observed": "structural_unverified=False, reasons=[]"
+          }
+        ],
+        "mismatches": []
+      }
+    },
+    {
+      "id": "prusa_mini_pinion",
+      "filename": "prusa_mini_pinion.stp",
+      "expected_sha256": "f57227aa2fb283d546529c69b15b01fd7bfee7f0f0f9ba9e01f0971e551b16a4",
+      "observed_sha256": "f57227aa2fb283d546529c69b15b01fd7bfee7f0f0f9ba9e01f0971e551b16a4",
+      "category": "machined_pinion_gear",
+      "is_hard_geometry": true,
+      "ground_truth_source": "Independent 4-view orthographic wireframe prusa_mini_pinion.stp.svg.png",
+      "manual_notes": "16-tooth machined metal pinion gear (12.3x12.4x10.0 mm): exactly 2 internal hole axes (1 central axial bore + 1 radial set-screw hole); 0 bolt patterns (external gear tooth roots must not be counted as holes or bolt circles); chamfered tooth tips/ends.",
+      "expected": {
+        "solid_count": 1,
+        "hole_axes_exact": 2,
+        "hole_axes_min": 2,
+        "hole_axes_tol": 0,
+        "bolt_pattern_count_exact": 0,
+        "bolt_pattern_count_min": null,
+        "bolt_pattern_expected_holes": null,
+        "has_fillets": null,
+        "fillets_min": null,
+        "has_chamfers": true,
+        "chamfers_min": 1,
+        "part_type_constraint": "not_shaft",
+        "wall_thickness_mm": null,
+        "expected_unverified_geometry": false
+      },
+      "observed": {
+        "stage": "complete",
+        "valid": true,
+        "elapsed_ms": 4492.59,
+        "feature_ms": 4036.06,
+        "dfm_ms": 367.56,
+        "geometry": {
+          "dominant_plane_gap_mm": 10.0,
+          "faces": 177,
+          "solids": 1,
+          "volume_mm3": 390.304,
+          "bbox_mm": [
+            12.272,
+            12.424,
+            10.0
+          ],
+          "surface_types": {
+            "Cylinder": 76,
+            "Toroid": 60,
+            "Cone": 39,
+            "Plane": 2
+          },
+          "length_unit": "mm"
+        },
+        "features": {
+          "part_type": "bushing",
+          "component_bolt_patterns": [],
+          "total_cylinders": 76,
+          "cylinder_hole_segments": 2,
+          "coaxial_hole_axes": 2,
+          "ambiguous_cylinders": 0,
+          "merged_split_cylinders": 0,
+          "partial_cylinders": 73,
+          "bolt_pattern_count": 0,
+          "bolt_patterns": [],
+          "central_bore": {
+            "index": 102,
+            "face_indices": [
+              102
+            ],
+            "merged_face_count": 1,
+            "radius": 2.5,
+            "diameter": 5.0,
+            "center": [
+              0.0,
+              0.0,
+              4.926
+            ],
+            "axis": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "height": 9.0,
+            "axial_range": [
+              -2.25,
+              6.75
+            ],
+            "angular_span_deg": 360.0,
+            "is_full_cylinder": true,
+            "is_partial": false,
+            "radial_sense": "internal",
+            "cylinder_kind": "internal_full",
+            "classification_verified": true,
+            "classification_confidence": "high",
+            "is_hole": true,
+            "solid_index": 0,
+            "central_bore_reference": "part_center",
+            "axis_alignment": 0.996584,
+            "center_distance_3d_mm": 0.0788
+          },
+          "fillet_count": 0,
+          "chamfer_count": 21,
+          "hole_wall_pair_count": 2
+        },
+        "dfm": {
+          "success": true,
+          "score": 55,
+          "confidence": "medium",
+          "unverified_geometry": true,
+          "structural_unverified_geometry": false,
+          "unverified_reasons": [
+            "access_axis_unspecified"
+          ],
+          "structural_unverified_reasons": [],
+          "summary": {
+            "errors": 3,
+            "warnings": 0,
+            "info": 1,
+            "total": 4,
+            "severity_counts": {
+              "critical": 3,
+              "major": 0,
+              "minor": 0,
+              "info": 1
+            },
+            "top_fixes": [
+              {
+                "rule_id": "DFM-01",
+                "severity": "critical",
+                "feature_id": "hole_f0",
+                "suggested_fix": "Increase wall thickness by at least 0.9 mm between hole_f0 and face #42 (move hole inward, reduce diameter, or thicken the local wall to >= 1.5 mm).",
+                "score_impact": 15
+              },
+              {
+                "rule_id": "DFM-01",
+                "severity": "critical",
+                "feature_id": "hole_f102",
+                "suggested_fix": "Increase wall thickness by at least 0.2 mm between hole_f102 and face #140 (move hole inward, reduce diameter, or thicken the local wall to >= 1.5 mm).",
+                "score_impact": 15
+              },
+              {
+                "rule_id": "DFM-02",
+                "severity": "critical",
+                "feature_id": "hole_f0",
+                "suggested_fix": "Increase edge clearance at hole_f0 by at least 1.9 mm (to >= 2.5 mm) by shifting the hole away from wall face #42 or widening the local flange.",
+                "score_impact": 15
+              }
+            ],
+            "score_impact": {
+              "error_penalty": 45,
+              "warning_penalty": 0,
+              "unverified_penalty": 5,
+              "total_penalty": 45
+            }
+          },
+          "rules": {
+            "DFM-01": {
+              "count": 2,
+              "errors": 2,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": 0.608,
+              "max_measured": 1.277
+            },
+            "DFM-02": {
+              "count": 1,
+              "errors": 1,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": 0.608,
+              "max_measured": 0.608
+            },
+            "DFM-03": {
+              "count": 1,
+              "errors": 0,
+              "warnings": 0,
+              "info": 1,
+              "min_measured": 0.0,
+              "max_measured": 0.0
+            },
+            "DFM-04": {
+              "count": 0,
+              "errors": 0,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": null,
+              "max_measured": null
+            },
+            "DFM-05": {
+              "count": 0,
+              "errors": 0,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": null,
+              "max_measured": null
+            },
+            "DFM-06": {
+              "count": 0,
+              "errors": 0,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": null,
+              "max_measured": null
+            }
+          }
+        },
+        "wall_clock_ms": 4652.63
+      },
+      "evaluation": {
+        "verdict": "match",
+        "checked_count": 6,
+        "passed_count": 6,
+        "failed_count": 0,
+        "unverified_criteria": [
+          "fillets",
+          "wall_thickness_mm"
+        ],
+        "criteria": [
+          {
+            "criterion": "solid_count",
+            "status": "pass",
+            "expected": 1,
+            "observed": 1
+          },
+          {
+            "criterion": "hole_axes_exact",
+            "status": "pass",
+            "expected": "2 (\u00b10)",
+            "observed": 2,
+            "note": "cylinder_hole_segments=2, ambiguous_cyls=0"
+          },
+          {
+            "criterion": "bolt_pattern_count",
+            "status": "pass",
+            "expected": 0,
+            "observed": 0
+          },
+          {
+            "criterion": "chamfers",
+            "status": "pass",
+            "expected": ">= 1",
+            "observed": 21
+          },
+          {
+            "criterion": "part_type",
+            "status": "pass",
+            "expected": "!= shaft",
+            "observed": "bushing"
+          },
+          {
+            "criterion": "unverified_geometry_guard",
+            "status": "pass",
+            "expected": "structural_unverified=false",
+            "observed": "structural_unverified=False, reasons=[]"
+          }
+        ],
+        "mismatches": []
+      }
+    },
+    {
+      "id": "prusa_mini_filament_spur",
+      "filename": "prusa_mini_filament_spur.stp",
+      "expected_sha256": "9ce89f23d1a9bc15cc115e78f68ef2b798cddc00cd68b2b2b028715fe9af5f9e",
+      "observed_sha256": "9ce89f23d1a9bc15cc115e78f68ef2b798cddc00cd68b2b2b028715fe9af5f9e",
+      "category": "involute_spur_gear_freeform",
+      "is_hard_geometry": true,
+      "ground_truth_source": "Independent 4-view orthographic wireframe prusa_mini_filament_spur.stp.svg.png",
+      "manual_notes": "45-tooth involute spur gear integral with stepped shaft and knurled filament groove (25.7x25.7x27.5 mm, 567 faces, 174 BSplineSurface tooth flanks): exactly 1 central axial bore along Z, 0 circular bolt patterns (teeth/knurls are external), chamfered ends, dominant BSpline freeform surfaces.",
+      "expected": {
+        "solid_count": 1,
+        "hole_axes_exact": 1,
+        "hole_axes_min": 1,
+        "hole_axes_tol": 0,
+        "bolt_pattern_count_exact": 0,
+        "bolt_pattern_count_min": null,
+        "bolt_pattern_expected_holes": null,
+        "has_fillets": null,
+        "fillets_min": null,
+        "has_chamfers": true,
+        "chamfers_min": 1,
+        "part_type_constraint": "not_shaft",
+        "wall_thickness_mm": null,
+        "expected_unverified_geometry": true
+      },
+      "observed": {
+        "stage": "complete",
+        "valid": true,
+        "elapsed_ms": 46223.27,
+        "feature_ms": 44194.03,
+        "dfm_ms": 1570.11,
+        "geometry": {
+          "dominant_plane_gap_mm": 4.0,
+          "faces": 567,
+          "solids": 1,
+          "volume_mm3": 2843.79,
+          "bbox_mm": [
+            25.72,
+            25.72,
+            27.5
+          ],
+          "surface_types": {
+            "Toroid": 88,
+            "Cone": 100,
+            "BSplineSurface": 174,
+            "Cylinder": 198,
+            "Plane": 7
+          },
+          "length_unit": "unknown"
+        },
+        "features": {
+          "part_type": "housing",
+          "component_bolt_patterns": [],
+          "total_cylinders": 198,
+          "cylinder_hole_segments": 0,
+          "coaxial_hole_axes": 0,
+          "ambiguous_cylinders": 0,
+          "merged_split_cylinders": 0,
+          "partial_cylinders": 192,
+          "bolt_pattern_count": 0,
+          "bolt_patterns": [],
+          "central_bore": null,
+          "fillet_count": 1,
+          "chamfer_count": 98,
+          "hole_wall_pair_count": 0
+        },
+        "dfm": {
+          "success": true,
+          "score": 95,
+          "confidence": "medium",
+          "unverified_geometry": true,
+          "structural_unverified_geometry": false,
+          "unverified_reasons": [
+            "access_axis_unspecified"
+          ],
+          "structural_unverified_reasons": [],
+          "summary": {
+            "errors": 0,
+            "warnings": 0,
+            "info": 0,
+            "total": 0,
+            "severity_counts": {
+              "critical": 0,
+              "major": 0,
+              "minor": 0,
+              "info": 0
+            },
+            "top_fixes": [],
+            "score_impact": {
+              "error_penalty": 0,
+              "warning_penalty": 0,
+              "unverified_penalty": 5,
+              "total_penalty": 5
+            }
+          },
+          "rules": {
+            "DFM-01": {
+              "count": 0,
+              "errors": 0,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": null,
+              "max_measured": null
+            },
+            "DFM-02": {
+              "count": 0,
+              "errors": 0,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": null,
+              "max_measured": null
+            },
+            "DFM-03": {
+              "count": 0,
+              "errors": 0,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": null,
+              "max_measured": null
+            },
+            "DFM-04": {
+              "count": 0,
+              "errors": 0,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": null,
+              "max_measured": null
+            },
+            "DFM-05": {
+              "count": 0,
+              "errors": 0,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": null,
+              "max_measured": null
+            },
+            "DFM-06": {
+              "count": 0,
+              "errors": 0,
+              "warnings": 0,
+              "info": 0,
+              "min_measured": null,
+              "max_measured": null
+            }
+          }
+        },
+        "wall_clock_ms": 46451.04
+      },
+      "evaluation": {
+        "verdict": "partial",
+        "checked_count": 6,
+        "passed_count": 4,
+        "failed_count": 2,
+        "unverified_criteria": [
+          "fillets",
+          "wall_thickness_mm"
+        ],
+        "criteria": [
+          {
+            "criterion": "solid_count",
+            "status": "pass",
+            "expected": 1,
+            "observed": 1
+          },
+          {
+            "criterion": "hole_axes_exact",
+            "status": "fail",
+            "expected": "1 (\u00b10)",
+            "observed": 0,
+            "note": "cylinder_hole_segments=0, ambiguous_cyls=0"
+          },
+          {
+            "criterion": "bolt_pattern_count",
+            "status": "pass",
+            "expected": 0,
+            "observed": 0
+          },
+          {
+            "criterion": "chamfers",
+            "status": "pass",
+            "expected": ">= 1",
+            "observed": 98
+          },
+          {
+            "criterion": "part_type",
+            "status": "pass",
+            "expected": "!= shaft",
+            "observed": "housing"
+          },
+          {
+            "criterion": "unverified_geometry_guard",
+            "status": "fail",
+            "expected": "structural_unverified=true & score<100",
+            "observed": "structural_unverified=False, score=95, reasons=[]"
+          }
+        ],
+        "mismatches": [
+          "hole_axes_exact: expected 1 (\u00b10), observed 0",
+          "unverified_geometry_guard: expected structural_unverified=true & score<100, observed structural_unverified=False, score=95, reasons=[]"
+        ]
+      }
+    }
+  ]
+}

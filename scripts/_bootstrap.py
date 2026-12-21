@@ -39,16 +39,19 @@ def read_input():
 
 def respond(data):
     """Write JSON response to stdout and exit."""
-    print(json.dumps(data, ensure_ascii=False), flush=True)
+    # FreeCADCmd may expose ASCII stdout even when the caller requests UTF-8.
+    print(json.dumps(data, ensure_ascii=True), flush=True)
     sys.exit(0)
 
 
-def respond_error(msg, details=None):
+def respond_error(msg, details=None, code=None):
     """Write error JSON to stdout and exit non-zero while keeping stdout parseable."""
     result = {"success": False, "error": str(msg)}
+    if code:
+        result["code"] = str(code)
     if details:
         result["details"] = details
-    print(json.dumps(result, ensure_ascii=False), flush=True)
+    print(json.dumps(result, ensure_ascii=True), flush=True)
     sys.exit(1)
 
 

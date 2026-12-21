@@ -1,11 +1,15 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 
+import { runScript as runFreeCADScript } from '../lib/runner.js';
+import { hasFreeCADRuntime } from '../lib/paths.js';
 import {
   analyzeStep,
   createStepImportService,
+  FREECAD_RUNTIME_UNAVAILABLE_CODE,
+  INVALID_STEP_GEOMETRY_CODE,
 } from '../src/services/import/step-import-service.js';
 
 const ROOT = resolve(import.meta.dirname, '..');
@@ -131,6 +135,65 @@ try {
   const configText = readFileSync(join(tempRoot, imported.configPath), 'utf8');
   assert.match(configText, /name = "fixture_import"/);
   assert.match(configText, /\[import\]/);
+
+  // 1) INVALID_STEP_GEOMETRY must NEVER fall back to inspect_model.py or return success:true
+  let inspectCalledOnInvalid = false;
+  await assert.rejects(
+    analyzeStep(tempRoot, async (scriptName) => {
+      if (scriptName === 'step_feature_detector.py') {
+        const err = new Error('Loaded STEP shape has no solids');
+        err.code = INVALID_STEP_GEOMETRY_CODE;
+        err.details = 'no_solids';
+        err.scriptError = {
+          success: false,
+          code: INVALID_STEP_GEOMETRY_CODE,
+          error: 'Loaded STEP shape has no solids',
+          details: 'no_solids',
+        };
+        throw err;
+      }
+      inspectCalledOnInvalid = true;
+      return { model: { volume: 10, faces: 1 } };
+    }, join(FIXTURES, 'invalid', 'open_shell_no_solid.step')),
+    (err) => err?.code === INVALID_STEP_GEOMETRY_CODE && err?.details === 'no_solids'
+  );
+  assert.equal(inspectCalledOnInvalid, false, 'INVALID_STEP_GEOMETRY must not invoke inspect_model.py fallback');
+
+  // 2) Runtime unavailability stays distinct from INVALID_STEP_GEOMETRY and marks geometry_detection_succeeded=false
+  const runtimeUnavailableAnalysis = await analyzeStep(tempRoot, async (scriptName) => {
+    const err = new Error('FreeCAD not available');
+    err.code = FREECAD_RUNTIME_UNAVAILABLE_CODE;
+    throw err;
+  }, join(FIXTURES, 'simple_bracket.step'));
+  assert.equal(runtimeUnavailableAnalysis.fallback, true);
+  assert.equal(runtimeUnavailableAnalysis.import_diagnostics.fallback_used, true);
+  assert.equal(runtimeUnavailableAnalysis.import_diagnostics.geometry_detection_succeeded, false);
+
+  // 3) Live FreeCAD runtime parity check when runtime is installed
+  if (hasFreeCADRuntime()) {
+    const liveBracket = await analyzeStep(ROOT, runFreeCADScript, join(FIXTURES, 'simple_bracket.step'));
+    assert.equal(liveBracket.success, true);
+    assert.equal(liveBracket.fallback, undefined);
+    assert.equal(liveBracket.import_diagnostics.geometry_detection_succeeded, true);
+    assert.equal(liveBracket.body_count, 1);
+    assert.equal(liveBracket.features.cylinders.length >= 3, true);
+
+    const liveAssembly = await analyzeStep(ROOT, runFreeCADScript, join(FIXTURES, 'small_assembly.step'));
+    assert.equal(liveAssembly.success, true);
+    assert.equal(liveAssembly.import_diagnostics.geometry_detection_succeeded, true);
+    assert.equal(liveAssembly.body_count, 3);
+    assert.equal(liveAssembly.import_diagnostics.import_kind, 'assembly');
+
+    for (const badName of ['empty_data.step', 'corrupt_syntax.step', 'open_shell_no_solid.step']) {
+      const badPath = join(FIXTURES, 'invalid', badName);
+      assert.equal(existsSync(badPath), true, `missing invalid fixture ${badName}`);
+      await assert.rejects(
+        analyzeStep(ROOT, runFreeCADScript, badPath),
+        (err) => err?.code === INVALID_STEP_GEOMETRY_CODE,
+        `expected INVALID_STEP_GEOMETRY for ${badName}`
+      );
+    }
+  }
 } finally {
   rmSync(tempRoot, { recursive: true, force: true });
 }

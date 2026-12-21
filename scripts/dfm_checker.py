@@ -378,6 +378,575 @@ def _box_plan_dims(shape):
     return x_size, y_size
 
 
+_DEPTH_EPS = 1e-9
+_COAXIAL_TOL = 0.1
+_UNVERIFIED_DEPTH_REASONS = {
+    "reverse_hole_axis": "reverse Z-axis direction",
+    "non_z_hole_axis": "non-Z hole axis",
+    "rotated_hole": "rotated hole geometry",
+    "disjoint_material_segments": "disjoint material segments along hole axis",
+    "partial_xy_overlap": "partial lateral overlap with solid/cut geometry",
+    "non_coaxial_overlapping_cut": "non-coaxial overlapping cut cylinder",
+    "unsupported_body_geometry": "unsupported or rotated body geometry",
+    "unsupported_cut_tool": "unsupported cut tool geometry",
+    "unsupported_operation": "unsupported operation in final shape lineage",
+    "unresolved_final_lineage": "unresolved final shape lineage",
+    "invalid_hole_height": "invalid cut tool height",
+}
+
+
+def _is_finite_number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _normalize_intervals(intervals):
+    """Return sorted, merged, positive-length closed Z-intervals."""
+    cleaned = []
+    for start, end in intervals:
+        if _is_finite_number(start) and _is_finite_number(end) and end - start > _DEPTH_EPS:
+            cleaned.append((float(start), float(end)))
+    if not cleaned:
+        return []
+    cleaned.sort(key=lambda pair: (pair[0], pair[1]))
+    merged = [cleaned[0]]
+    for start, end in cleaned[1:]:
+        prev_start, prev_end = merged[-1]
+        if start <= prev_end + _DEPTH_EPS:
+            merged[-1] = (prev_start, max(prev_end, end))
+        else:
+            merged.append((start, end))
+    return merged
+
+
+def _union_intervals(lhs, rhs):
+    return _normalize_intervals([*lhs, *rhs])
+
+
+def _intersect_intervals(lhs, rhs):
+    a = _normalize_intervals(lhs)
+    b = _normalize_intervals(rhs)
+    result = []
+    i = j = 0
+    while i < len(a) and j < len(b):
+        start = max(a[i][0], b[j][0])
+        end = min(a[i][1], b[j][1])
+        if end - start > _DEPTH_EPS:
+            result.append((start, end))
+        if a[i][1] < b[j][1]:
+            i += 1
+        else:
+            j += 1
+    return result
+
+
+def _subtract_intervals(lhs, rhs):
+    base = _normalize_intervals(lhs)
+    cutters = _normalize_intervals(rhs)
+    if not base or not cutters:
+        return base
+    result = []
+    for start, end in base:
+        cursor = start
+        for c_start, c_end in cutters:
+            if c_end <= cursor + _DEPTH_EPS:
+                continue
+            if c_start >= end - _DEPTH_EPS:
+                break
+            if c_start > cursor + _DEPTH_EPS:
+                result.append((cursor, min(c_start, end)))
+            cursor = max(cursor, c_end)
+            if cursor >= end - _DEPTH_EPS:
+                break
+        if end - cursor > _DEPTH_EPS:
+            result.append((cursor, end))
+    return result
+
+
+def _is_zero_rotation(spec):
+    rotation = spec.get("rotation")
+    if rotation is None:
+        return True
+    if not isinstance(rotation, (list, tuple)):
+        return False
+    if len(rotation) >= 4:
+        return all(_is_finite_number(v) for v in rotation[:4]) and abs(rotation[3]) <= _DEPTH_EPS
+    if len(rotation) == 3:
+        return all(_is_finite_number(v) for v in rotation) and all(abs(v) <= _DEPTH_EPS for v in rotation)
+    return False
+
+
+def _strict_pos(spec):
+    pos = spec.get("position", [0, 0, 0])
+    if not isinstance(pos, (list, tuple)) or len(pos) != 3:
+        return None
+    if not all(_is_finite_number(v) for v in pos):
+        return None
+    return float(pos[0]), float(pos[1]), float(pos[2])
+
+
+def _classify_cylinder_axis(spec):
+    if not _is_zero_rotation(spec):
+        return "unverified", "rotated_hole"
+    direction = spec.get("direction")
+    if direction is None:
+        return "pos_z", None
+    if not isinstance(direction, (list, tuple)) or len(direction) != 3:
+        return "unverified", "non_z_hole_axis"
+    if not all(_is_finite_number(v) for v in direction):
+        return "unverified", "non_z_hole_axis"
+    dx, dy, dz = (float(v) for v in direction)
+    if abs(dx) <= _DEPTH_EPS and abs(dy) <= _DEPTH_EPS and dz > _DEPTH_EPS:
+        return "pos_z", None
+    if abs(dx) <= _DEPTH_EPS and abs(dy) <= _DEPTH_EPS and dz < -_DEPTH_EPS:
+        return "unverified", "reverse_hole_axis"
+    return "unverified", "non_z_hole_axis"
+
+
+def _box_bounds_3d(spec, *, allow_slot_relief=False):
+    if spec.get("type") != "box" or not _is_zero_rotation(spec):
+        return None
+    pos = _strict_pos(spec)
+    if pos is None:
+        return None
+    x0, y0, z0 = pos
+    if RADIUS_FIELD in spec:
+        if not allow_slot_relief:
+            return None
+        try:
+            rx, ry, rz, rl, rw, rh, rad = relief_parameters(spec)
+        except ValueError:
+            return None
+        return (rx - rad, rx + rl + rad, ry, ry + rw, rz, rz + rh)
+    x_size, y_size = _box_plan_dims(spec)
+    z_size = spec.get("height", 0)
+    if not all(_is_finite_number(v) for v in (x_size, y_size, z_size)):
+        return None
+    x_size, y_size, z_size = float(x_size), float(y_size), float(z_size)
+    if x_size <= _DEPTH_EPS or y_size <= _DEPTH_EPS or z_size <= _DEPTH_EPS:
+        return None
+    return (x0, x0 + x_size, y0, y0 + y_size, z0, z0 + z_size)
+
+
+def _disk_vs_box_xy(hx, hy, hr, bx0, bx1, by0, by1):
+    """Classify XY interaction between disk (hx, hy, hr) and axis-aligned box."""
+    if (bx0 <= hx - hr + _DEPTH_EPS and hx + hr <= bx1 + _DEPTH_EPS
+            and by0 <= hy - hr + _DEPTH_EPS and hy + hr <= by1 + _DEPTH_EPS):
+        return "contains"
+    closest_x = min(max(hx, bx0), bx1)
+    closest_y = min(max(hy, by0), by1)
+    dist = math.hypot(hx - closest_x, hy - closest_y)
+    if dist >= hr - _DEPTH_EPS:
+        return "disjoint"
+    return "partial"
+
+
+def _cylinder_spec_z(spec):
+    if spec.get("type") != "cylinder":
+        return None
+    axis_kind, _ = _classify_cylinder_axis(spec)
+    if axis_kind != "pos_z":
+        return None
+    pos = _strict_pos(spec)
+    radius = spec.get("radius")
+    height = spec.get("height")
+    if pos is None or not _is_finite_number(radius) or not _is_finite_number(height):
+        return None
+    radius, height = float(radius), float(height)
+    if radius <= _DEPTH_EPS or height <= _DEPTH_EPS:
+        return None
+    return (pos[0], pos[1], radius, pos[2], pos[2] + height)
+
+
+def _tree_has_unresolved(node):
+    if node is None:
+        return True
+    kind = node.get("kind")
+    if kind == "unresolved":
+        return True
+    if kind in ("fuse", "cut", "common"):
+        return _tree_has_unresolved(node.get("base")) or _tree_has_unresolved(node.get("tool"))
+    if kind in ("finish", "unsupported_op"):
+        return _tree_has_unresolved(node.get("target"))
+    return False
+
+
+def _build_final_csg_tree(config):
+    """Build symbolic value-semantics CSG tree matching create_model's final shape."""
+    env = {}
+    for spec in config.get("shapes", []):
+        sid = spec.get("id")
+        if isinstance(sid, str) and sid:
+            env[sid] = {"kind": "primitive", "id": sid, "spec": spec}
+
+    for idx, op in enumerate(config.get("operations", [])):
+        op_type = op.get("op")
+        if op_type in ("fuse", "cut", "common"):
+            base_ref = op.get("base")
+            tool_ref = op.get("tool")
+            result_id = op.get("result", base_ref)
+            if not isinstance(result_id, str) or not result_id:
+                return None, config.get("final"), False
+            base_node = env.get(base_ref) if isinstance(base_ref, str) else None
+            if isinstance(tool_ref, str):
+                tool_node = env.get(tool_ref)
+            elif isinstance(tool_ref, dict):
+                tool_node = {
+                    "kind": "primitive",
+                    "id": tool_ref.get("id", f"inline_tool_{idx}"),
+                    "spec": tool_ref,
+                }
+            else:
+                tool_node = None
+            if base_node is None or tool_node is None:
+                env[result_id] = {"kind": "unresolved", "op_index": idx}
+            else:
+                env[result_id] = {
+                    "kind": op_type,
+                    "base": base_node,
+                    "tool": tool_node,
+                    "op_index": idx,
+                }
+        elif op_type in ("fillet", "chamfer"):
+            target_ref = op.get("target")
+            result_id = op.get("result", target_ref)
+            if not isinstance(result_id, str) or not result_id:
+                return None, config.get("final"), False
+            target_node = env.get(target_ref) if isinstance(target_ref, str) else None
+            if target_node is None:
+                env[result_id] = {"kind": "unresolved", "op_index": idx}
+            else:
+                env[result_id] = {
+                    "kind": "finish",
+                    "op": op_type,
+                    "target": target_node,
+                    "op_index": idx,
+                }
+        elif op_type in ("shell", "circular_pattern"):
+            target_ref = op.get("target")
+            result_id = op.get("result", target_ref)
+            if not isinstance(result_id, str) or not result_id:
+                return None, config.get("final"), False
+            target_node = env.get(target_ref) if isinstance(target_ref, str) else None
+            if target_node is None:
+                env[result_id] = {"kind": "unresolved", "op_index": idx}
+            else:
+                env[result_id] = {
+                    "kind": "unsupported_op",
+                    "op": op_type,
+                    "target": target_node,
+                    "op_index": idx,
+                }
+        else:
+            return None, config.get("final"), False
+
+    final_id = config.get("final", next(reversed(env), None))
+    final_node = env.get(final_id) if isinstance(final_id, str) else None
+    if final_node is None or _tree_has_unresolved(final_node):
+        return None, final_id, False
+    return final_node, final_id, True
+
+
+def _unrotated_cylinder_aabb(spec):
+    """Return tight 3D AABB (xmin, xmax, ymin, ymax, zmin, zmax) for an unrotated cylinder."""
+    if spec.get("type") != "cylinder" or not _is_zero_rotation(spec):
+        return None
+    pos = _strict_pos(spec)
+    radius = spec.get("radius")
+    height = spec.get("height")
+    if pos is None or not _is_finite_number(radius) or not _is_finite_number(height):
+        return None
+    radius, height = float(radius), float(height)
+    if radius <= _DEPTH_EPS or height <= _DEPTH_EPS:
+        return None
+    direction = spec.get("direction", [0, 0, 1])
+    if not isinstance(direction, (list, tuple)) or len(direction) != 3:
+        return None
+    if not all(_is_finite_number(v) for v in direction):
+        return None
+    dx, dy, dz = (float(v) for v in direction)
+    norm = math.sqrt(dx * dx + dy * dy + dz * dz)
+    if norm <= _DEPTH_EPS:
+        return None
+    ux, uy, uz = dx / norm, dy / norm, dz / norm
+    p0x, p0y, p0z = pos
+    p1x, p1y, p1z = p0x + height * ux, p0y + height * uy, p0z + height * uz
+    rx = radius * math.sqrt(max(0.0, 1.0 - ux * ux))
+    ry = radius * math.sqrt(max(0.0, 1.0 - uy * uy))
+    rz = radius * math.sqrt(max(0.0, 1.0 - uz * uz))
+    return (
+        min(p0x, p1x) - rx, max(p0x, p1x) + rx,
+        min(p0y, p1y) - ry, max(p0y, p1y) + ry,
+        min(p0z, p1z) - rz, max(p0z, p1z) + rz,
+    )
+
+
+def _eval_cut_tool_z(tool_node, hx, hy, hr, active_z, *, subtract_larger_coaxial=True):
+    """Evaluate Z-intervals removed at disk (hx, hy, hr) by a cut tool node.
+
+    Returns ("exact", intervals_to_remove) or ("unverified", reason_code).
+    """
+    if tool_node.get("kind") != "primitive":
+        return "unverified", "unsupported_cut_tool"
+    spec = tool_node["spec"]
+    stype = spec.get("type")
+    if stype == "cylinder":
+        parsed = _cylinder_spec_z(spec)
+        if parsed is None:
+            aabb = _unrotated_cylinder_aabb(spec)
+            if aabb is not None and active_z:
+                ax0, ax1, ay0, ay1, az0, az1 = aabb
+                if (ax1 <= hx - hr + _DEPTH_EPS or ax0 >= hx + hr - _DEPTH_EPS
+                        or ay1 <= hy - hr + _DEPTH_EPS or ay0 >= hy + hr - _DEPTH_EPS
+                        or not _intersect_intervals(active_z, [(az0, az1)])):
+                    return "exact", []
+            return "unverified", "unsupported_cut_tool"
+        tx, ty, tr, tz0, tz1 = parsed
+        dist = _dist_2d(hx, hy, tx, ty)
+        if dist >= hr + tr - _DEPTH_EPS:
+            return "exact", []
+        if dist <= _COAXIAL_TOL:
+            if tr > hr + _DEPTH_EPS and dist + hr <= tr + _DEPTH_EPS:
+                return "exact", [(tz0, tz1)] if subtract_larger_coaxial else []
+            if tr <= hr + _DEPTH_EPS:
+                return "exact", []
+        if _intersect_intervals(active_z, [(tz0, tz1)]):
+            return "unverified", "non_coaxial_overlapping_cut"
+        return "exact", []
+    if stype == "box":
+        bounds = _box_bounds_3d(spec, allow_slot_relief=True)
+        if bounds is None:
+            return "unverified", "unsupported_cut_tool"
+        bx0, bx1, by0, by1, bz0, bz1 = bounds
+        rel = _disk_vs_box_xy(hx, hy, hr, bx0, bx1, by0, by1)
+        if rel == "contains":
+            return "exact", [(bz0, bz1)]
+        if rel == "disjoint":
+            return "exact", []
+        if _intersect_intervals(active_z, [(bz0, bz1)]):
+            return "unverified", "partial_xy_overlap"
+        return "exact", []
+    return "unverified", "unsupported_cut_tool"
+
+
+def _eval_solid_z(node, hx, hy, hr, *, subtract_larger_coaxial=True):
+    """Evaluate exact Z-intervals where solid material exists across disk (hx, hy, hr)."""
+    kind = node.get("kind")
+    if kind == "primitive":
+        spec = node["spec"]
+        stype = spec.get("type")
+        if stype == "box":
+            bounds = _box_bounds_3d(spec, allow_slot_relief=False)
+            if bounds is None:
+                return "unverified", "unsupported_body_geometry"
+            bx0, bx1, by0, by1, bz0, bz1 = bounds
+            rel = _disk_vs_box_xy(hx, hy, hr, bx0, bx1, by0, by1)
+            if rel == "contains":
+                return "exact", [(bz0, bz1)]
+            if rel == "disjoint":
+                return "exact", []
+            return "unverified", "partial_xy_overlap"
+        if stype == "cylinder":
+            parsed = _cylinder_spec_z(spec)
+            if parsed is None:
+                return "unverified", "unsupported_body_geometry"
+            sx, sy, sr, sz0, sz1 = parsed
+            dist = _dist_2d(hx, hy, sx, sy)
+            if dist + hr <= sr + _DEPTH_EPS:
+                return "exact", [(sz0, sz1)]
+            if dist >= hr + sr - _DEPTH_EPS:
+                return "exact", []
+            return "unverified", "partial_xy_overlap"
+        return "unverified", "unsupported_body_geometry"
+
+    if kind == "finish":
+        return _eval_solid_z(node["target"], hx, hy, hr, subtract_larger_coaxial=subtract_larger_coaxial)
+
+    if kind == "fuse":
+        st_b, val_b = _eval_solid_z(node["base"], hx, hy, hr, subtract_larger_coaxial=subtract_larger_coaxial)
+        if st_b != "exact":
+            return st_b, val_b
+        st_t, val_t = _eval_solid_z(node["tool"], hx, hy, hr, subtract_larger_coaxial=subtract_larger_coaxial)
+        if st_t != "exact":
+            return st_t, val_t
+        return "exact", _union_intervals(val_b, val_t)
+
+    if kind == "cut":
+        st_b, val_b = _eval_solid_z(node["base"], hx, hy, hr, subtract_larger_coaxial=subtract_larger_coaxial)
+        if st_b != "exact":
+            return st_b, val_b
+        if not val_b:
+            return "exact", []
+        st_t, val_t = _eval_cut_tool_z(
+            node["tool"], hx, hy, hr, val_b, subtract_larger_coaxial=subtract_larger_coaxial
+        )
+        if st_t != "exact":
+            return st_t, val_t
+        return "exact", _subtract_intervals(val_b, val_t)
+
+    return "unverified", "unsupported_operation"
+
+
+def _collect_final_cylinder_cuts(final_node):
+    """Collect primitive cylinder CutNodes reachable on positive branches of final_node."""
+    cuts = []
+
+    def walk(node, ancestors):
+        kind = node.get("kind")
+        if kind == "finish":
+            walk(node["target"], [(node, "target"), *ancestors])
+        elif kind == "fuse":
+            walk(node["base"], [(node, "base"), *ancestors])
+            walk(node["tool"], [(node, "tool"), *ancestors])
+        elif kind == "cut":
+            walk(node["base"], [(node, "base"), *ancestors])
+            tool = node["tool"]
+            if tool.get("kind") == "primitive" and tool["spec"].get("type") == "cylinder":
+                cuts.append((node, ancestors))
+        elif kind == "common":
+            walk(node["base"], [(node, "base"), *ancestors])
+            walk(node["tool"], [(node, "tool"), *ancestors])
+        elif kind == "unsupported_op":
+            walk(node["target"], [(node, "target"), *ancestors])
+
+    walk(final_node, [])
+    cuts.sort(key=lambda item: item[0]["op_index"])
+    return cuts
+
+
+def _measure_hole_on_final(cut_node, ancestors):
+    """Compute exact effective Z-depth for one cylinder cut acting on the final body."""
+    spec = cut_node["tool"]["spec"]
+    pos = _safe_pos(spec)
+    raw_radius = spec.get("radius", 0)
+    raw_height = spec.get("height", 0)
+    radius = float(raw_radius) if _is_finite_number(raw_radius) else 0.0
+    tool_height = float(raw_height) if _is_finite_number(raw_height) else 0.0
+    entry = {
+        "id": spec.get("id", ""),
+        "radius": radius,
+        "diameter": radius * 2.0,
+        "height": tool_height,
+        "tool_height": tool_height,
+        "effective_depth": None,
+        "material_span_mm": None,
+        "depth_status": "unverified",
+        "depth_reason": None,
+        "effective_z_intervals": None,
+        "x": pos[0],
+        "y": pos[1],
+        "z": pos[2],
+    }
+
+    if not _is_finite_number(raw_height) or tool_height <= _DEPTH_EPS:
+        entry["depth_reason"] = "invalid_hole_height"
+        return entry
+
+    axis_kind, axis_reason = _classify_cylinder_axis(spec)
+    if axis_kind != "pos_z":
+        entry["depth_reason"] = axis_reason
+        return entry
+
+    strict_pos = _strict_pos(spec)
+    if strict_pos is None or radius <= _DEPTH_EPS:
+        entry["depth_reason"] = "unsupported_cut_tool"
+        return entry
+
+    hx, hy, hz = strict_pos
+    tool_z = [(hz, hz + tool_height)]
+
+    # Evaluate material without larger coaxial subtraction to preserve full span for counterbore comparison.
+    st_raw, val_raw = _eval_solid_z(cut_node["base"], hx, hy, radius, subtract_larger_coaxial=False)
+    if st_raw == "exact":
+        raw_cut_z = _intersect_intervals(val_raw, tool_z)
+        entry["material_span_mm"] = sum(b - a for a, b in raw_cut_z)
+
+    st_base, val_base = _eval_solid_z(cut_node["base"], hx, hy, radius, subtract_larger_coaxial=True)
+    if st_base != "exact":
+        entry["depth_reason"] = val_base
+        return entry
+
+    remaining_z = _intersect_intervals(val_base, tool_z)
+    if not remaining_z:
+        entry["depth_status"] = "empty"
+        entry["effective_depth"] = 0.0
+        entry["effective_z_intervals"] = []
+        entry["depth_reason"] = (
+            "subsumed_by_larger_cut"
+            if (entry["material_span_mm"] or 0.0) > _DEPTH_EPS
+            else "no_material_removed"
+        )
+        return entry
+
+    # Walk ancestors applied after this cut up to final; collect removed Z-intervals and subtract their union once.
+    subsequent_removed = []
+    for ancestor, side in ancestors:
+        akind = ancestor.get("kind")
+        if akind == "finish":
+            continue
+        if akind == "cut" and side == "base":
+            st_t, val_t = _eval_cut_tool_z(
+                ancestor["tool"], hx, hy, radius, remaining_z, subtract_larger_coaxial=True
+            )
+            if st_t != "exact":
+                entry["depth_reason"] = val_t
+                return entry
+            subsequent_removed.extend(val_t)
+        elif akind == "fuse":
+            sibling = ancestor["tool"] if side == "base" else ancestor["base"]
+            st_s, val_s = _eval_solid_z(sibling, hx, hy, radius, subtract_larger_coaxial=True)
+            if st_s != "exact":
+                entry["depth_reason"] = val_s
+                return entry
+            subsequent_removed.extend(val_s)
+        else:
+            entry["depth_reason"] = "unsupported_operation"
+            return entry
+
+    if subsequent_removed:
+        remaining_z = _subtract_intervals(remaining_z, _normalize_intervals(subsequent_removed))
+
+    entry["effective_z_intervals"] = remaining_z
+    if not remaining_z:
+        entry["depth_status"] = "empty"
+        entry["effective_depth"] = 0.0
+        entry["depth_reason"] = "subsumed_by_larger_cut"
+        return entry
+
+    if len(remaining_z) > 1:
+        entry["depth_status"] = "unverified"
+        entry["effective_depth"] = None
+        entry["depth_reason"] = "disjoint_material_segments"
+        return entry
+
+    z0, z1 = remaining_z[0]
+    entry["depth_status"] = "measured"
+    entry["effective_depth"] = z1 - z0
+    entry["depth_reason"] = None
+    return entry
+
+
+def _extract_final_holes(config):
+    """Return cylinder holes acting on the selected final body with effective depth data."""
+    final_node, _, resolved = _build_final_csg_tree(config)
+    if resolved and final_node is not None:
+        return [_measure_hole_on_final(cut_node, ancestors)
+                for cut_node, ancestors in _collect_final_cylinder_cuts(final_node)]
+
+    # Unresolved final lineage: expose cut cylinders as explicitly unverified rather than using raw tool length.
+    holes = []
+    for hole in _extract_holes(config):
+        holes.append({
+            **hole,
+            "tool_height": hole["height"],
+            "effective_depth": None,
+            "material_span_mm": None,
+            "depth_status": "unverified",
+            "depth_reason": "unresolved_final_lineage",
+            "effective_z_intervals": None,
+        })
+    return holes
+
+
 def _extract_holes(config):
     """Return list of cut cylinders (holes/bores) with position info."""
     cut_tools = _get_cut_tool_ids(config)
@@ -385,11 +954,13 @@ def _extract_holes(config):
     for s in config.get("shapes", []):
         if s.get("type") == "cylinder" and s.get("id") in cut_tools:
             pos = _safe_pos(s)
+            tool_height = s.get("height", 0)
             holes.append({
                 "id": s.get("id", ""),
                 "radius": s.get("radius", 0),
                 "diameter": s.get("radius", 0) * 2,
-                "height": s.get("height", 0),
+                "height": tool_height,
+                "tool_height": tool_height,
                 "x": pos[0],
                 "y": pos[1],
                 "z": pos[2],
@@ -536,27 +1107,29 @@ def _find_counterbore_ids(config):
     These should be excluded from DFM-02/03 since they're part of the
     parent bolt hole feature.
     """
-    cut_tools = _get_cut_tool_ids(config)
-    cut_cyls = [s for s in config.get("shapes", [])
-                if s.get("type") == "cylinder" and s.get("id") in cut_tools]
+    final_node, _, resolved = _build_final_csg_tree(config)
+    if resolved and final_node is not None:
+        cut_cyls = _extract_final_holes(config)
+    else:
+        cut_cyls = _extract_holes(config)
     cb_ids = set()
     for i, c1 in enumerate(cut_cyls):
-        p1 = _safe_pos(c1)
         for j, c2 in enumerate(cut_cyls):
             if i >= j:
                 continue
-            p2 = _safe_pos(c2)
-            xy = _dist_2d(
-                p1[0], p1[1],
-                p2[0], p2[1],
-            )
-            if xy < 0.1:  # coaxial
+            xy = _dist_2d(c1["x"], c1["y"], c2["x"], c2["y"])
+            if xy < _COAXIAL_TOL:  # coaxial
                 r1, r2 = c1.get("radius", 0), c2.get("radius", 0)
-                h1, h2 = c1.get("height", 0), c2.get("height", 0)
-                # The larger-radius, shorter-height one is the counterbore
-                if r1 > r2 and h1 < h2:
+                span1 = c1.get("material_span_mm")
+                span2 = c2.get("material_span_mm")
+                if span1 is not None and span2 is not None:
+                    h1, h2 = span1, span2
+                else:
+                    h1, h2 = c1.get("tool_height", c1.get("height", 0)), c2.get("tool_height", c2.get("height", 0))
+                # The larger-radius, shorter-span coaxial cut is the counterbore
+                if r1 > r2 and h1 < h2 - _DEPTH_EPS:
                     cb_ids.add(c1.get("id", ""))
-                elif r2 > r1 and h2 < h1:
+                elif r2 > r1 and h2 < h1 - _DEPTH_EPS:
                     cb_ids.add(c2.get("id", ""))
     return cb_ids
 
@@ -1124,43 +1697,101 @@ def check_fillet_chamfer(config, constraints, final_shape=None):
 # DFM-05: Drill depth-to-diameter ratio
 # ---------------------------------------------------------------------------
 
+def _unverified_depth_evidence(measurement, hole):
+    reason_code = hole.get("depth_reason") or "unverified_effective_depth"
+    segments = hole.get("effective_z_intervals")
+    evidence = {
+        "measurement": measurement,
+        "hole_id": hole["id"],
+        "depth_status": "unverified",
+        "reason_code": reason_code,
+        "depth_mm": None,
+        "tool_height_mm": hole["tool_height"],
+        "diameter_mm": hole["diameter"],
+        "geometry_verification": "not_performed",
+    }
+    if segments:
+        evidence["material_segments_mm"] = [[round(a, 3), round(b, 3)] for a, b in segments]
+    return evidence
+
+
 def check_drill_ratio(config, constraints):
-    """Check drill depth/diameter ratio for holes."""
+    """Check drill depth/diameter ratio for holes using effective final-body depth."""
     checks = []
     max_ratio = constraints["max_drill_ratio"]
-    holes = _extract_holes(config)
+    holes = _extract_final_holes(config)
 
     for hole in holes:
-        if hole["diameter"] <= 0:
+        diameter = hole["diameter"]
+        if diameter <= 0:
             continue
-        ratio = hole["height"] / hole["diameter"]
-        if ratio > max_ratio:
-            max_depth = max_ratio * hole["diameter"]
-            depth_reduction = hole["height"] - max_depth
-            required_diameter = hole["height"] / max_ratio
-            diameter_increase = required_diameter - hole["diameter"]
+        status = hole["depth_status"]
+        if status == "empty":
+            continue
+        if status != "measured":
+            reason_code = hole.get("depth_reason") or "unverified_effective_depth"
+            reason_label = _UNVERIFIED_DEPTH_REASONS.get(reason_code, reason_code)
+            checks.append(DFMCheck(
+                "DFM-05", "info",
+                f"Effective drill depth for '{hole['id']}' is unverified ({reason_label}); "
+                f"continuous drill ratio check skipped (tool_height={hole['tool_height']:.1f}mm, dia={diameter:.1f}mm)",
+                feature=hole["id"],
+                recommendation=(
+                    f"Inspect hole '{hole['id']}' directly on the 3D solid to verify its continuous drilled depth "
+                    f"against the {max_ratio:.0f}:1 drill ratio limit."
+                ),
+                feature_type="hole",
+                actual_value=None,
+                actual_unit="ratio",
+                required_value=max_ratio,
+                required_unit="ratio",
+                delta=None,
+                confidence="low",
+                evidence=_unverified_depth_evidence("drill_ratio", hole),
+            ))
+            continue
+
+        effective_depth = hole["effective_depth"]
+        ratio = effective_depth / diameter
+        if ratio > max_ratio + _DEPTH_EPS:
+            max_depth = max_ratio * diameter
+            depth_reduction = effective_depth - max_depth
+            required_diameter = effective_depth / max_ratio
+            diameter_increase = required_diameter - diameter
+            ratio_excess = ratio - max_ratio
+            z0, z1 = hole["effective_z_intervals"][0]
             checks.append(DFMCheck(
                 "DFM-05", "warning",
                 f"Drill ratio {ratio:.1f}:1 for '{hole['id']}' exceeds "
-                f"max {max_ratio:.0f}:1 (depth={hole['height']:.1f}mm, dia={hole['diameter']:.1f}mm)",
+                f"max {max_ratio:.0f}:1 (depth={effective_depth:.1f}mm, dia={diameter:.1f}mm)",
                 feature=hole["id"],
                 recommendation=(
                     f"Reduce hole depth by at least {depth_reduction:.1f} mm, or increase the diameter by at least "
-                    f"{diameter_increase:.1f} mm so hole '{hole['id']}' meets the {max_ratio:.0f}:1 drill ratio limit."
+                    f"{diameter_increase:.1f} mm (to at least {required_diameter:.1f} mm) so hole '{hole['id']}' "
+                    f"meets the {max_ratio:.0f}:1 drill ratio limit."
                 ),
                 feature_type="hole",
                 actual_value=ratio,
                 actual_unit="ratio",
                 required_value=max_ratio,
                 required_unit="ratio",
-                delta=ratio - max_ratio,
+                delta=ratio_excess,
                 evidence={
                     "measurement": "drill_ratio",
                     "hole_id": hole["id"],
+                    "depth_status": "measured",
                     "ratio": ratio,
-                    "depth_mm": hole["height"],
-                    "diameter_mm": hole["diameter"],
+                    "max_ratio": max_ratio,
+                    "ratio_excess": ratio_excess,
+                    "depth_mm": effective_depth,
+                    "tool_height_mm": hole["tool_height"],
+                    "diameter_mm": diameter,
                     "max_depth_mm": max_depth,
+                    "depth_excess_mm": depth_reduction,
+                    "recommended_min_diameter_mm": required_diameter,
+                    "diameter_increase_mm": diameter_increase,
+                    "effective_z_min_mm": z0,
+                    "effective_z_max_mm": z1,
                 },
             ))
 
@@ -1174,12 +1805,14 @@ def check_drill_ratio(config, constraints):
 def check_tool_constraints(config, constraints):
     """Check holes against tool constraints from shop_profile."""
     checks = []
-    holes = _extract_holes(config)
+    holes = _extract_final_holes(config)
 
     # Min tool diameter check
     min_tool_dia = constraints.get("min_tool_diameter")
     if min_tool_dia:
         for hole in holes:
+            if hole["depth_status"] == "empty":
+                continue
             if hole["diameter"] > 0 and hole["diameter"] < min_tool_dia:
                 deficit = min_tool_dia - hole["diameter"]
                 checks.append(DFMCheck(
@@ -1209,11 +1842,44 @@ def check_tool_constraints(config, constraints):
     max_drill_depth = constraints.get("max_drill_depth")
     if max_drill_depth:
         for hole in holes:
-            if hole["height"] > max_drill_depth:
-                excess = hole["height"] - max_drill_depth
+            if hole["diameter"] <= 0:
+                continue
+            status = hole["depth_status"]
+            if status == "empty":
+                continue
+            if status != "measured":
+                reason_code = hole.get("depth_reason") or "unverified_effective_depth"
+                reason_label = _UNVERIFIED_DEPTH_REASONS.get(reason_code, reason_code)
+                checks.append(DFMCheck(
+                    "DFM-08", "info",
+                    f"Effective drill depth for '{hole['id']}' is unverified ({reason_label}); "
+                    f"maximum drill depth check skipped (tool_height={hole['tool_height']:.1f}mm, limit={max_drill_depth:.1f}mm)",
+                    feature=hole["id"],
+                    recommendation=(
+                        f"Inspect hole '{hole['id']}' directly on the 3D solid to verify its effective depth "
+                        f"against the {max_drill_depth:.1f} mm shop limit."
+                    ),
+                    feature_type="hole",
+                    actual_value=None,
+                    actual_unit="mm",
+                    required_value=max_drill_depth,
+                    required_unit="mm",
+                    delta=None,
+                    confidence="low",
+                    evidence={
+                        **_unverified_depth_evidence("drill_depth", hole),
+                        "required_mm": max_drill_depth,
+                    },
+                ))
+                continue
+
+            effective_depth = hole["effective_depth"]
+            if effective_depth > max_drill_depth + _DEPTH_EPS:
+                excess = effective_depth - max_drill_depth
+                z0, z1 = hole["effective_z_intervals"][0]
                 checks.append(DFMCheck(
                     "DFM-08", "error",
-                    f"Hole '{hole['id']}' depth {hole['height']:.1f}mm "
+                    f"Hole '{hole['id']}' depth {effective_depth:.1f}mm "
                     f"exceeds maximum drill depth {max_drill_depth:.1f}mm",
                     feature=hole["id"],
                     recommendation=(
@@ -1221,16 +1887,21 @@ def check_tool_constraints(config, constraints):
                         f"the {max_drill_depth:.1f} mm shop limit, or move the work to a deeper-capacity process."
                     ),
                     feature_type="hole",
-                    actual_value=hole["height"],
+                    actual_value=effective_depth,
                     actual_unit="mm",
                     required_value=max_drill_depth,
                     required_unit="mm",
-                    delta=hole["height"] - max_drill_depth,
+                    delta=excess,
                     evidence={
                         "measurement": "drill_depth",
                         "hole_id": hole["id"],
-                        "depth_mm": hole["height"],
+                        "depth_status": "measured",
+                        "depth_mm": effective_depth,
+                        "tool_height_mm": hole["tool_height"],
                         "required_mm": max_drill_depth,
+                        "depth_excess_mm": excess,
+                        "effective_z_min_mm": z0,
+                        "effective_z_max_mm": z1,
                     },
                 ))
 
@@ -1465,7 +2136,33 @@ def _build_context_checks(config, requested_process, resolved_process):
 # ---------------------------------------------------------------------------
 
 def run_dfm_check(config, *, final_shape=None):
-    """Run all DFM checks and return report dict."""
+    """Run all DFM checks and return report dict.
+
+    Prioritizes 3D B-Rep analysis when an explicit CAD file (.step/.stp/.fcstd)
+    or a valid in-memory FreeCAD solid shape is supplied (preserving the dedicated
+    slot-relief path for configs declaring `side_relief_radius_mm`).
+    """
+    if isinstance(config, str):
+        from brep_dfm import run_brep_dfm
+        return run_brep_dfm(config, {"manufacturing": {"process": "machining"}})
+
+    explicit_cad_file = config.get("file") or config.get("step_file") or config.get("model_file")
+    if explicit_cad_file:
+        from brep_dfm import run_brep_dfm
+        return run_brep_dfm(explicit_cad_file, config)
+
+    if final_shape is not None and not declared_slots(config):
+        try:
+            if (
+                not final_shape.isNull()
+                and getattr(final_shape, "Solids", None)
+                and float(final_shape.Volume) > 0.0
+            ):
+                from brep_dfm import run_brep_dfm_on_shape
+                return run_brep_dfm_on_shape(final_shape, config, analysis_source="freecad_shape")
+        except Exception:
+            pass
+
     mfg = config.get("manufacturing", {})
     requested_process = mfg.get("process", "machining")
     resolved_process = requested_process if requested_process in PROCESS_CONSTRAINTS else "machining"
@@ -1537,6 +2234,9 @@ def run_dfm_check(config, *, final_shape=None):
 
     return {
         "success": True,
+        "analysis_engine": "config_estimate",
+        "analysis_basis": "toml_config_estimation" if final_shape is None else "config_with_slot_relief_shape",
+        "geometry_verified": False if final_shape is None else "partial",
         "process": requested_process,
         "resolved_process": resolved_process,
         "material": _material_name(config),
@@ -1559,9 +2259,39 @@ def run_dfm_check(config, *, final_shape=None):
     }
 
 
+def _parse_dfm_cli_args(argv):
+    cad_file = None
+    process = None
+    access_axis = None
+    i = 0
+    while i < len(argv):
+        tok = argv[i]
+        if tok == "--process" and i + 1 < len(argv):
+            process = argv[i + 1]
+            i += 2
+            continue
+        if tok == "--access-axis" and i + 1 < len(argv):
+            access_axis = argv[i + 1]
+            i += 2
+            continue
+        if not tok.startswith("-") and cad_file is None:
+            cad_file = tok
+        i += 1
+    return cad_file, process, access_axis
+
+
 if __name__ == "__main__":
-    config = json.load(sys.stdin)
-    result = run_dfm_check(config)
+    cli_file, cli_process, cli_axis = _parse_dfm_cli_args(sys.argv[1:])
+    if cli_file:
+        cfg = {"file": cli_file, "manufacturing": {"process": cli_process or "machining"}}
+        if cli_axis:
+            cfg["manufacturing"]["access_axis"] = cli_axis
+        result = run_dfm_check(cfg)
+    else:
+        config = json.load(sys.stdin)
+        result = run_dfm_check(config)
     json.dump(result, sys.stdout, indent=2)
     sys.stdout.write("\n")
+    if not result.get("success", False):
+        sys.exit(1)
     sys.exit(0 if result["summary"]["errors"] == 0 else 1)

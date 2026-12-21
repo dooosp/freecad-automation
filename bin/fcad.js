@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 
 import { createHash } from 'node:crypto';
-import { resolve, join, dirname, extname, parse, sep } from 'node:path';
-import { existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { basename, resolve, join, dirname, extname, parse, sep } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { writeRetrofitReport } from '../src/cli/retrofit-check.js';
 import { runAnnotateInspectionSvg, runExportInspectionRequirements } from '../src/cli/inspection-bridge.js';
@@ -85,6 +85,7 @@ import {
 import {
   createDfmService,
   createCostService,
+  isBrepDfmModelPath,
   runFem as runFemService,
   runTolerance as runToleranceService,
 } from '../src/api/analysis.js';
@@ -109,6 +110,7 @@ import { writeMaintainerDecisionJournal } from '../src/services/evidence-readine
 import { materializePr170EvidenceArtifacts } from '../src/services/evidence-readiness-audit/pr170-artifact-materializer.js';
 import { discoverInspectionEvidenceIntake } from '../src/services/inspection-evidence-intake/inspection-evidence-intake-service.js';
 import {
+  buildInspectionPlanFromStepImpact,
   createInspectionPlanFromPaths,
   renderInspectionChecksheet,
   renderInspectionResultTemplate,
@@ -147,6 +149,7 @@ import {
   writeStage5bValidationDiagnosticsFile,
 } from '../src/services/inspection-evidence-intake/stage5b-runtime-validation.js';
 import {
+  buildStepRevisionImpactReport,
   createRevisionImpactReportFromPaths,
   preflightRevisionImpactArtifactTargets,
   writeRevisionImpactArtifacts,
@@ -3320,8 +3323,233 @@ async function cmdReviewContext(rawArgs = []) {
   console.log(`Manifest: ${manifestPath}`);
 }
 
+function isStepArtifactPath(filePath) {
+  if (typeof filePath !== 'string' || !filePath.trim()) return false;
+  const ext = extname(filePath.trim()).toLowerCase();
+  return ext === '.step' || ext === '.stp';
+}
+
+function sha256File(filePath) {
+  return createHash('sha256').update(readFileSync(filePath)).digest('hex');
+}
+
+async function cmdCompareRevStep({
+  baselineStepPath,
+  candidateStepPath,
+  options,
+}) {
+  const jsonOnlyOptionNames = [
+    'baseline-readiness',
+    'candidate-readiness',
+    'baseline-config',
+    'candidate-config',
+    'baseline-evidence-envelope',
+    'candidate-evidence-envelope',
+    'baseline-evidence-receipt',
+    'candidate-evidence-receipt',
+  ];
+  const forbiddenOption = jsonOnlyOptionNames.find((name) => options[name] !== undefined);
+  if (forbiddenOption) {
+    console.error(`Error: compare-rev cannot mix STEP inputs with JSON review option --${forbiddenOption}`);
+    process.exit(1);
+  }
+  if (!isStepArtifactPath(baselineStepPath) || !isStepArtifactPath(candidateStepPath)) {
+    console.error('Error: compare-rev STEP mode cannot mix non-STEP or JSON files; both --baseline-step and --candidate-step must be .step/.stp files');
+    process.exit(1);
+  }
+  if (!existsSync(baselineStepPath)) {
+    console.error(`Error: baseline STEP file not found: ${baselineStepPath}`);
+    process.exit(1);
+  }
+  if (!existsSync(candidateStepPath)) {
+    console.error(`Error: candidate STEP file not found: ${candidateStepPath}`);
+    process.exit(1);
+  }
+  if (!hasFreeCADRuntime()) {
+    console.error('Error [FREECAD_RUNTIME_UNAVAILABLE]: FreeCAD runtime is required for 3D STEP revision comparison.');
+    process.exit(1);
+  }
+
+  const impactRequested = options['impact-out'] !== undefined;
+  if (!impactRequested && options['impact-md-out'] !== undefined) {
+    console.error('Error: --impact-md-out requires --impact-out <revision_impact_report.json>');
+    process.exit(1);
+  }
+
+  const comparisonGeneratedAt = options['generated-at'] !== undefined
+    ? requireOptionValue('--generated-at', options['generated-at'])
+    : nowIso();
+
+  let stepDiff;
+  try {
+    stepDiff = await runWithCliStderr('step_diff.py', {
+      baseline_file: baselineStepPath,
+      candidate_file: candidateStepPath,
+    }, {
+      timeout: 180_000,
+    });
+  } catch (error) {
+    const codePrefix = error?.code ? ` [${error.code}]` : '';
+    console.error(`Error${codePrefix}: ${error.message}`);
+    process.exit(1);
+  }
+
+  const baselineSha = sha256File(baselineStepPath);
+  const candidateSha = sha256File(candidateStepPath);
+
+  const impactReport = buildStepRevisionImpactReport({
+    stepDiff,
+    baselineStepRef: 'step-input/baseline.step',
+    candidateStepRef: 'step-input/candidate.step',
+    baselineStepSha256: baselineSha,
+    candidateStepSha256: candidateSha,
+    generatedAt: comparisonGeneratedAt,
+  });
+
+  const outputPath = normalizeJsonOutputPath(options.out)
+    || artifactPathFor(buildDefaultOutputDir(options['out-dir']), deriveArtifactStem(candidateStepPath, 'step_revision'), '_step_diff.json');
+  const impactOutputPath = impactRequested
+    ? normalizeJsonOutputPath(requireOptionValue('--impact-out', options['impact-out']))
+    : null;
+  const impactMarkdownPath = impactRequested
+    ? (options['impact-md-out'] !== undefined
+        ? resolveMaybe(requireOptionValue('--impact-md-out', options['impact-md-out']))
+        : impactOutputPath.replace(/\.json$/i, '.md'))
+    : null;
+
+  if (impactOutputPath && resolve(outputPath) === resolve(impactOutputPath)) {
+    console.error('Error: --out and --impact-out must use distinct file paths');
+    process.exit(1);
+  }
+
+  let impactArtifacts = null;
+  if (impactRequested) {
+    mkdirSync(dirname(impactOutputPath), { recursive: true });
+    impactArtifacts = await writeRevisionImpactArtifacts({
+      projectRoot: PROJECT_ROOT,
+      report: impactReport,
+      jsonPath: impactOutputPath,
+      markdownPath: impactMarkdownPath,
+      trustedOutputRoots: [dirname(impactOutputPath)],
+    });
+  }
+
+  const inspectionPlan = buildInspectionPlanFromStepImpact({
+    revisionImpact: impactReport,
+    impactPath: 'step-input/step-impact.json',
+    impactSha256: impactArtifacts?.jsonSha256 || null,
+    generatedAt: comparisonGeneratedAt,
+  });
+
+  const planOutputPath = options['inspection-plan-out'] !== undefined
+    ? normalizeJsonOutputPath(requireOptionValue('--inspection-plan-out', options['inspection-plan-out']))
+    : null;
+  const checksheetOutputPath = options['checksheet-out'] !== undefined
+    ? resolveMaybe(requireOptionValue('--checksheet-out', options['checksheet-out']))
+    : null;
+
+  if (planOutputPath) {
+    mkdirSync(dirname(planOutputPath), { recursive: true });
+    writeFileSync(planOutputPath, canonicalizeInspectionPlan(inspectionPlan), 'utf8');
+  }
+  if (checksheetOutputPath) {
+    mkdirSync(dirname(checksheetOutputPath), { recursive: true });
+    writeFileSync(checksheetOutputPath, renderInspectionChecksheet(inspectionPlan), 'utf8');
+  }
+
+  const enrichedStepDiff = {
+    ...stepDiff,
+    generated_at: comparisonGeneratedAt,
+    source_hashes: {
+      baseline_step: baselineSha,
+      candidate_step: candidateSha,
+    },
+    revision_impact_summary: impactReport.summary,
+    inspection_plan_summary: {
+      plan_id: inspectionPlan.plan_id,
+      status: inspectionPlan.status,
+      scope: inspectionPlan.scope,
+      item_count: inspectionPlan.items.length,
+      blocked_item_count: inspectionPlan.authority_summary.blocked_item_count,
+      human_release_required: true,
+    },
+  };
+
+  mkdirSync(dirname(outputPath), { recursive: true });
+  await writeJsonFile(outputPath, enrichedStepDiff);
+
+  const manifestOutputPath = createManifestPath({ primaryOutputPath: outputPath });
+  const manifestArtifacts = [
+    createArtifactEntry('step-diff.json', outputPath, { label: '3D STEP B-Rep diff JSON' }),
+    createArtifactEntry('input.baseline-step', baselineStepPath, { label: 'Baseline STEP model' }),
+    createArtifactEntry('input.candidate-step', candidateStepPath, { label: 'Candidate STEP model' }),
+  ];
+  if (impactArtifacts) {
+    manifestArtifacts.push(
+      createArtifactEntry('revision-impact.report-json', impactArtifacts.jsonPath, { label: 'Revision impact report JSON' }),
+      createArtifactEntry('revision-impact.report-markdown', impactArtifacts.markdownPath, { label: 'Revision impact report Markdown' }),
+    );
+  }
+  if (planOutputPath) {
+    manifestArtifacts.push(createArtifactEntry('inspection-plan.json', planOutputPath, { label: 'Delta inspection plan JSON' }));
+  }
+  if (checksheetOutputPath) {
+    manifestArtifacts.push(createArtifactEntry('inspection-checksheet.csv', checksheetOutputPath, { label: 'Delta inspection checksheet CSV' }));
+  }
+  const manifestPath = await writeCliManifest({
+    command: 'compare-rev',
+    primaryOutputPath: outputPath,
+    manifestPath: manifestOutputPath,
+    artifacts: manifestArtifacts,
+  });
+
+  console.log(`STEP revision diff: ${outputPath}`);
+  console.log(`  Geometry changes: ${stepDiff.geometry_change_count}`);
+  console.log(`  Reinspection required: ${stepDiff.reinspection_required ? 'yes' : 'no'}`);
+  console.log(`  Approval / auto-pass: blocked (${impactReport.summary.decision})`);
+  if (impactArtifacts) {
+    console.log(`Revision impact report: ${impactArtifacts.jsonPath}`);
+    console.log(`Revision impact Markdown: ${impactArtifacts.markdownPath}`);
+  }
+  if (planOutputPath) console.log(`Delta inspection plan: ${planOutputPath}`);
+  if (checksheetOutputPath) console.log(`Delta checksheet CSV: ${checksheetOutputPath}`);
+  console.log(`Manifest: ${manifestPath}`);
+}
+
 async function cmdCompareRev(rawArgs = []) {
   const { positional, options } = parseCliArgs(rawArgs);
+  const hasBaselineStepFlag = Object.hasOwn(options, 'baseline-step');
+  const hasCandidateStepFlag = Object.hasOwn(options, 'candidate-step');
+  const anyStepFlag = hasBaselineStepFlag || hasCandidateStepFlag;
+
+  if (anyStepFlag) {
+    if (positional.length > 0) {
+      console.error('Error: compare-rev cannot mix positional JSON arguments with --baseline-step / --candidate-step');
+      process.exit(1);
+    }
+    if (!hasBaselineStepFlag || !hasCandidateStepFlag) {
+      console.error('Error: compare-rev STEP mode requires both --baseline-step <baseline.step> and --candidate-step <candidate.step>');
+      process.exit(1);
+    }
+    const baselineStepPath = resolveMaybe(requireOptionValue('--baseline-step', options['baseline-step']));
+    const candidateStepPath = resolveMaybe(requireOptionValue('--candidate-step', options['candidate-step']));
+    return cmdCompareRevStep({ baselineStepPath, candidateStepPath, options });
+  }
+
+  const pos0IsStep = isStepArtifactPath(positional[0]);
+  const pos1IsStep = isStepArtifactPath(positional[1]);
+  if (pos0IsStep || pos1IsStep) {
+    if (pos0IsStep !== pos1IsStep || positional.length !== 2) {
+      console.error('Error: compare-rev cannot mix STEP and JSON inputs; pass either two JSON artifacts or --baseline-step <a.step> --candidate-step <b.step>');
+      process.exit(1);
+    }
+    return cmdCompareRevStep({
+      baselineStepPath: resolveMaybe(positional[0]),
+      candidateStepPath: resolveMaybe(positional[1]),
+      options,
+    });
+  }
+
   const baselinePath = resolveMaybe(positional[0]);
   const candidatePath = resolveMaybe(positional[1]);
   const impactOnlyOptionNames = [
@@ -3341,6 +3569,7 @@ async function cmdCompareRev(rawArgs = []) {
   if (!baselinePath || !candidatePath) {
     console.error('Error: compare-rev requires two JSON artifacts');
     console.error('  fcad compare-rev output/rev_a_review_pack.json output/rev_b_review_pack.json');
+    console.error('  fcad compare-rev --baseline-step rev_a.step --candidate-step rev_b.step --out step-diff.json --impact-out step-impact.json');
     process.exit(1);
   }
 
@@ -4445,104 +4674,165 @@ async function cmdDfm(rawArgs = []) {
   let processValue = options.process === true
     ? requireOptionValue('--process', options.process, 'Allowed: machining|casting|sheet_metal|3d_printing')
     : (options.process || null);
-  const configPath = positional[0];
-  if (!configPath) {
-    console.error('Error: config file path required');
+  const profileName = options.profile === true
+    ? requireOptionValue('--profile', options.profile, 'Provide a shop profile name under configs/profiles')
+    : (options.profile || null);
+  const accessAxisRaw = options['access-axis'] === true
+    ? requireOptionValue('--access-axis', options['access-axis'], 'Expected x,y,z vector such as 0,0,1')
+    : (options['access-axis'] || null);
+  const inputArg = positional[0];
+  if (!inputArg) {
+    console.error('Error: config or CAD model file path required');
     console.error('  fcad dfm configs/examples/ks_flange.toml');
+    console.error('  fcad dfm model.step --process machining');
     process.exit(1);
   }
 
-  const absPath = resolveMaybe(configPath);
+  let accessAxis = null;
+  if (accessAxisRaw) {
+    const parts = String(accessAxisRaw).split(',').map((part) => Number(part.trim()));
+    if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n)) || Math.hypot(...parts) <= 1e-9) {
+      console.error(`Error: invalid --access-axis '${accessAxisRaw}' (expected non-zero x,y,z such as 0,0,1)`);
+      process.exit(1);
+    }
+    accessAxis = parts;
+  }
+
+  if (processValue && !VALID_DFM_PROCESSES.has(processValue)) {
+    console.error(`Error: invalid --process '${processValue}'`);
+    console.error('  Allowed: machining|casting|sheet_metal|3d_printing');
+    process.exit(1);
+  }
+
+  const absPath = resolveMaybe(inputArg);
   const manifestPath = resolveManifestOutputPath(options);
-  console.log(`Loading config: ${absPath}`);
+  const isCadModel = isBrepDfmModelPath(absPath);
+  const strict = Boolean(options.strict);
 
   let configDocument = null;
   let config = null;
   try {
-    configDocument = await loadConfigDocumentForCli(absPath);
-    config = configDocument.config;
-
-    config.manufacturing = config.manufacturing || {};
-    if (processValue) {
-      if (!VALID_DFM_PROCESSES.has(processValue)) {
-        console.error(`Error: invalid --process '${processValue}'`);
-        console.error('  Allowed: machining|casting|sheet_metal|3d_printing');
-        process.exit(1);
+    let result;
+    if (isCadModel) {
+      const targetProcess = processValue || 'machining';
+      if (!options.json) {
+        console.log(`Loading model: ${absPath}`);
+        console.log(`DFM Analysis: ${basename(absPath)} (process: ${targetProcess})\n`);
       }
-      config.manufacturing.process = processValue;
+
+      result = await runDfm({
+        freecadRoot: PROJECT_ROOT,
+        runScript: runWithCliStderr,
+        modelPath: absPath,
+        process: targetProcess,
+        profileName,
+        accessAxis,
+      });
+    } else {
+      if (!options.json) {
+        console.log(`Loading config: ${absPath}`);
+      }
+      configDocument = await loadConfigDocumentForCli(absPath);
+      config = configDocument.config;
+
+      config.manufacturing = config.manufacturing || {};
+      if (processValue) {
+        config.manufacturing.process = processValue;
+      }
+
+      const modelName = config.name || 'unnamed';
+      if (!options.json) {
+        console.log(`DFM Analysis: ${modelName} (process: ${config.manufacturing.process || 'machining'})\n`);
+      }
+
+      result = await runDfm({
+        freecadRoot: PROJECT_ROOT,
+        runScript: runWithCliStderr,
+        loadConfig: loadConfigForCli,
+        config,
+        process: config.manufacturing.process || 'machining',
+        profileName,
+        standard: config.standard,
+        accessAxis,
+      });
     }
 
-    const strict = Boolean(options.strict);
-    const modelName = config.name || 'unnamed';
-    console.log(`DFM Analysis: ${modelName} (process: ${config.manufacturing.process || 'machining'})\n`);
-
-    const result = await runDfm({
-      freecadRoot: PROJECT_ROOT,
-      runScript: runWithCliStderr,
-      loadConfig: loadConfigForCli,
-      config,
-      process: config.manufacturing.process || 'machining',
-      standard: config.standard,
-    });
-
     if (!result.success) {
-      throw new Error(result.error || 'DFM analysis failed');
+      const err = new Error(result.error || 'DFM analysis failed');
+      if (result.code) err.code = result.code;
+      throw err;
     }
 
     const { checks, summary, score } = result;
     const issues = Array.isArray(result.issues) ? result.issues : [];
 
-    console.log(`=== DFM Report (${result.process}) ===\n`);
-
-    if (checks.length === 0) {
-      console.log('  No DFM issues detected by the available checks.\n');
-    } else if (issues.length > 0) {
-      for (const issue of issues) {
-        const icon = issue.status === 'fail' ? '\x1b[31mFAIL\x1b[0m'
-          : issue.severity === 'info' ? '\x1b[36mINFO\x1b[0m'
-          : '\x1b[33mWARN\x1b[0m';
-        console.log(`  [${icon}] ${issue.rule_id} (${issue.severity}): ${issue.message}`);
-        if (
-          issue.actual_value !== null && issue.actual_value !== undefined
-          && issue.required_value !== null && issue.required_value !== undefined
-        ) {
-          const actualUnit = issue.actual_unit ? ` ${issue.actual_unit}` : '';
-          const requiredUnit = issue.required_unit ? ` ${issue.required_unit}` : '';
-          const deltaUnit = issue.actual_unit || issue.required_unit ? ` ${issue.actual_unit || issue.required_unit}` : '';
-          const deltaValue = typeof issue.delta === 'number'
-            ? issue.delta.toFixed(3).replace(/\.?0+$/, '')
-            : issue.delta;
-          console.log(`         actual=${issue.actual_value}${actualUnit}, required=${issue.required_value}${requiredUnit}, delta=${deltaValue}${deltaUnit}`);
-        }
-        if (issue.suggested_fix) {
-          console.log(`         fix: ${issue.suggested_fix}`);
-        }
-      }
-      console.log('');
+    if (options.json) {
+      console.log(JSON.stringify(result, null, 2));
     } else {
-      for (const c of checks) {
-        const icon = c.severity === 'error' ? '\x1b[31mERROR\x1b[0m'
-          : c.severity === 'warning' ? '\x1b[33mWARN \x1b[0m'
-          : '\x1b[36mINFO \x1b[0m';
-        console.log(`  [${icon}] ${c.code}: ${c.message}`);
-        if (c.recommendation) {
-          console.log(`         → ${c.recommendation}`);
-        }
+      console.log(`=== DFM Report (${result.process}) ===`);
+      if (result.analysis_engine) {
+        const sourceLabel = result.analysis_source || result.analysis_basis || 'default';
+        console.log(`DFM Engine: ${result.analysis_engine} (source: ${sourceLabel}, confidence: ${result.overall_confidence || 'standard'})`);
       }
       console.log('');
-    }
 
-    console.log(`Summary: ${summary.errors} errors, ${summary.warnings} warnings, ${summary.info} info`);
-    if (summary.severity_counts) {
-      console.log(`Severity: ${summary.severity_counts.critical || 0} critical, ${summary.severity_counts.major || 0} major, ${summary.severity_counts.minor || 0} minor, ${summary.severity_counts.info || 0} info`);
-    }
-    if (Array.isArray(summary.top_fixes) && summary.top_fixes.length > 0) {
-      console.log('Top fixes:');
-      for (const fix of summary.top_fixes) {
-        console.log(`  - ${fix.rule_id}: ${fix.suggested_fix}`);
+      if (checks.length === 0) {
+        console.log('  No DFM issues detected by the available checks.\n');
+      } else if (issues.length > 0) {
+        for (const issue of issues) {
+          const icon = issue.status === 'fail' ? '\x1b[31mFAIL\x1b[0m'
+            : issue.severity === 'info' ? '\x1b[36mINFO\x1b[0m'
+            : '\x1b[33mWARN\x1b[0m';
+          console.log(`  [${icon}] ${issue.rule_id} (${issue.severity}): ${issue.message}`);
+          if (
+            issue.actual_value !== null && issue.actual_value !== undefined
+            && issue.required_value !== null && issue.required_value !== undefined
+          ) {
+            const actualUnit = issue.actual_unit ? ` ${issue.actual_unit}` : '';
+            const requiredUnit = issue.required_unit ? ` ${issue.required_unit}` : '';
+            const deltaUnit = issue.actual_unit || issue.required_unit ? ` ${issue.actual_unit || issue.required_unit}` : '';
+            const deltaValue = typeof issue.delta === 'number'
+              ? issue.delta.toFixed(3).replace(/\.?0+$/, '')
+              : issue.delta;
+            console.log(`         actual=${issue.actual_value}${actualUnit}, required=${issue.required_value}${requiredUnit}, delta=${deltaValue}${deltaUnit}`);
+          }
+          if (issue.suggested_fix) {
+            console.log(`         fix: ${issue.suggested_fix}`);
+          }
+        }
+        console.log('');
+      } else {
+        for (const c of checks) {
+          const icon = c.severity === 'error' ? '\x1b[31mERROR\x1b[0m'
+            : c.severity === 'warning' ? '\x1b[33mWARN \x1b[0m'
+            : '\x1b[36mINFO \x1b[0m';
+          console.log(`  [${icon}] ${c.code}: ${c.message}`);
+          if (c.recommendation) {
+            console.log(`         → ${c.recommendation}`);
+          }
+        }
+        console.log('');
       }
+
+      if (Array.isArray(result.unverified_geometry) && result.unverified_geometry.length > 0) {
+        console.log('Unverified geometry:');
+        for (const item of result.unverified_geometry) {
+          console.log(`  - ${item.reason}: ${item.detail}`);
+        }
+      }
+
+      console.log(`Summary: ${summary.errors} errors, ${summary.warnings} warnings, ${summary.info} info`);
+      if (summary.severity_counts) {
+        console.log(`Severity: ${summary.severity_counts.critical || 0} critical, ${summary.severity_counts.major || 0} major, ${summary.severity_counts.minor || 0} minor, ${summary.severity_counts.info || 0} info`);
+      }
+      if (Array.isArray(summary.top_fixes) && summary.top_fixes.length > 0) {
+        console.log('Top fixes:');
+        for (const fix of summary.top_fixes) {
+          console.log(`  - ${fix.rule_id}: ${fix.suggested_fix}`);
+        }
+      }
+      console.log(`DFM Score: ${score}/100`);
     }
-    console.log(`DFM Score: ${score}/100`);
     const slotCornerRelief = issues.find((issue) => issue.evidence?.measurement === 'slot_side_relief');
 
     const emittedManifestPath = await writeStdoutCommandManifest({
@@ -4553,20 +4843,26 @@ async function cmdDfm(rawArgs = []) {
         : summary.errors > 0
           ? 'failed'
           : 'succeeded',
-      configPath: absPath,
-      configSummary: configDocument.summary,
+      configPath: isCadModel ? null : absPath,
+      configSummary: configDocument?.summary || null,
       config,
+      inputPath: isCadModel ? absPath : null,
+      inputType: isCadModel ? 'cad_model' : null,
+      inputLabel: isCadModel ? basename(absPath) : null,
       details: {
         process: result.process,
+        analysis_engine: result.analysis_engine || null,
+        analysis_source: result.analysis_source || result.analysis_basis || null,
         score,
         summary,
         check_count: checks.length,
         strict_mode: strict,
+        ...(Array.isArray(result.unverified_geometry) ? { unverified_geometry: result.unverified_geometry } : {}),
         ...(slotCornerRelief ? { slot_corner_relief: slotCornerRelief } : {}),
       },
     });
     const outputWarnings = [
-      ...(configDocument.summary?.warnings || []),
+      ...(configDocument?.summary?.warnings || []),
       ...(summary.warnings > 0 ? [`DFM produced ${summary.warnings} warning(s).`] : []),
     ];
     const outputErrors = [];
@@ -4591,7 +4887,7 @@ async function cmdDfm(rawArgs = []) {
       errors: outputErrors,
       status: outputStatus,
     });
-    if (emittedManifestPath) {
+    if (emittedManifestPath && !options.json) {
       console.log(`Manifest: ${emittedManifestPath}`);
     }
 
@@ -4604,6 +4900,7 @@ async function cmdDfm(rawArgs = []) {
     }
     return result;
   } catch (error) {
+    const formattedMessage = error?.code ? `[${error.code}] ${error.message}` : error.message;
     await emitOutputManifestSafe({
       command: 'dfm',
       commandArgs: rawArgs,
@@ -4612,10 +4909,10 @@ async function cmdDfm(rawArgs = []) {
       inputPath: absPath,
       outputs: [],
       warnings: configDocument?.summary?.warnings || [],
-      errors: [error.message],
+      errors: [formattedMessage],
       status: 'fail',
     });
-    console.error(`\nError: ${error.message}`);
+    console.error(`\nError: ${formattedMessage}`);
     process.exit(1);
   }
 }
