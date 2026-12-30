@@ -660,6 +660,32 @@ class CaseRegistry:
         media_type = "image/png" if canonical else cast(str, row["media_type"])
         return data, media_type
 
+    def inspection_for_preview(
+        self,
+        case_id: str,
+        image_id: str,
+        *,
+        expected_design: tuple[str, str],
+        expected_case_revision: int,
+        expected_sha256: str,
+    ) -> IngestedImage:
+        """Read one uploaded inspection in its original case snapshot, without a write."""
+        with closing(self._connect()) as connection:
+            connection.execute("BEGIN")
+            case = self._case_row(connection, case_id)
+            self._assert_expected_revision(case, expected_case_revision)
+            if expected_design != (case["part_id"], case["cad_revision"]):
+                raise NotFoundError("Case was not found")
+            records = read_case_records(connection, case, self._read_blob)
+            if records.binding is not None:
+                raise UnsafeInputError("CAD reference cases do not support the M2 camera")
+            for row in records.images:
+                if row["id"] == image_id and row["role"] == "inspection":
+                    if row["source_kind"] != "upload" or row["original_sha256"] != expected_sha256:
+                        raise UnsafeInputError("Inspection source mismatch", code="HASH_MISMATCH")
+                    return self._ingested_from_row(row)
+        raise NotFoundError("Inspection was not found")
+
     def get_analysis_artifact(self, analysis_id: str, role: str) -> tuple[bytes, str]:
         if role not in {"mask", "registered"}:
             raise NotFoundError("Analysis artifact was not found")

@@ -14,6 +14,7 @@ dependencies = [
   "fastapi>=0.116,<1",
   "jsonschema[format]>=4.23,<5",
   "numpy>=2.1,<2.5",
+  "opencv-python-headless>=4.10,<5",
   "pillow>=11.1,<13",
   "pydantic>=2.10,<3",
   "python-multipart>=0.0.20,<1",

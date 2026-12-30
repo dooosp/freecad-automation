@@ -98,6 +98,28 @@ the full SHA-256 and snapshot identity shown alongside. **Verify local ZIP** che
 an existing archive independently without importing or modifying a case. An
 export remains a snapshot of its displayed case revision.
 
+## M2 BODY V2 screw comparison
+
+Use this optional camera-specific comparison on a standalone inspection case.
+From the FreeCAD repository root, set `BODY` to the external folder containing
+`Train` and `Test`, then run the following after `npm run setup:studio`.
+
+```sh
+npm run vision:m2:prepare -- "$BODY"
+npm run vision:m2:verify -- "$BODY"
+npm run serve
+```
+
+Open **Image inspection → New case → M2 screw comparison**. Import a native
+1024 × 1280 BMP or select a matching uploaded inspection. Compare votes and
+download a review note with an explicit assessment and reason. The note stays
+separate from the baseline analysis, CAD feature maps, and verified ZIP.
+
+The [M2 source](https://github.com/dooosp/manufacturing-vision-studio/tree/212fb28571e372ce5595ce7dfbb4132c1d99dd46)
+provides the v2.6 and v2.7 algorithms and the [paired workload calculation](docs/evaluation/results/review-risk.mjs).
+These photographs have image-level labels. Test errors informed development.
+[Reproduction and limitations (Korean)](../../docs/vision-inspection.ko.md#m2-body)
+
 ## Validation
 
 ```bash

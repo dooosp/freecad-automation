@@ -37,6 +37,18 @@ transforms, caches, and derived media must remain outside the repository and
 outside release assets. Public metrics or screenshots based on MVTec require a
 separate license and attribution review.
 
+## M2 BODY camera study
+
+Prastio and Indrawan (2026), [M2 screw defect detection dataset, V2](https://doi.org/10.17632/2y6mcsyrpy.2),
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The
+[upstream M2 study](https://github.com/dooosp/manufacturing-vision-studio/tree/212fb28571e372ce5595ce7dfbb4132c1d99dd46)
+uses supervised learning, camera alignment, simulated lighting and focus
+changes, and paired aggregate counts. This repository includes the algorithms,
+aggregate results and split fingerprints. Keep the source photographs outside
+the repository. Fit models locally from Train. The optional browser import
+converts a selected BMP to a PNG in the local case store. Do not commit images,
+image derivatives, fitted models, individual reviews, or sample paths.
+
 ## Contribution and release controls
 
 Before committing or publishing an artifact, verify all of the following:

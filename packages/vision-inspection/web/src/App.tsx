@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ApiError, api } from "./api";
+import { m2Png } from "./m2";
 import { getCopy } from "./copy";
 import { AppHeader } from "./components/AppHeader";
 import { CaseRail } from "./components/CaseRail";
@@ -145,7 +146,11 @@ export function App({ studio }: { studio?: StudioSession }) {
     try {
       return await action();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Unknown local operation failure");
+      setError(cause instanceof ApiError && cause.code === "M2_MODEL_UNAVAILABLE"
+        ? (ko
+          ? 'M2 모델 준비가 필요합니다. BODY 폴더를 지정한 뒤 npm run vision:m2:prepare -- "$BODY" 명령을 실행하세요.'
+          : cause.message)
+        : cause instanceof Error ? cause.message : "Unknown local operation failure");
       if (cause instanceof ApiError && cause.code === "REVISION_MISMATCH" && selectedCase) {
         setConflictCaseId(caseIdentity(selectedCase));
       }
@@ -187,11 +192,12 @@ export function App({ studio }: { studio?: StudioSession }) {
     if (updated) replaceCase(updated);
   }
 
-  async function uploadInspection(file: File) {
+  async function uploadInspection(file: File, nativeM2 = false) {
     if (!selectedCase || conflict) return;
-    const updated = await perform("upload", () =>
-      api.uploadInspection(caseIdentity(selectedCase), selectedCase.case_revision ?? 1, file, design),
-    );
+    const updated = await perform("upload", async () => {
+      const image = nativeM2 ? await m2Png(file, ko) : file;
+      return api.uploadInspection(caseIdentity(selectedCase), selectedCase.case_revision ?? 1, image, design);
+    });
     if (updated) {
       replaceCase(updated);
       const newImage = updated.inspection_images.find((item) => !selectedCase.inspection_images.some((old) => old.id === item.id));
@@ -369,6 +375,8 @@ export function App({ studio }: { studio?: StudioSession }) {
                   onAnalyze={analyze}
                   onUploadReference={uploadReference}
                   onUploadInspection={uploadInspection}
+                  onImportM2={(file) => uploadInspection(file, true)}
+                  onCompareM2={(image) => perform("analyze", () => api.compareM2(viewedCase, image))}
                 />
                 <AnalysisHistory analyses={imageAnalyses} dispositions={analysisDispositions}
                   selectedId={activeAnalysis?.analysis_id} locale={locale} busy={busy}

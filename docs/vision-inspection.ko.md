@@ -18,6 +18,51 @@ npm run serve
 
 이 통합의 실제 FreeCAD 실행은 macOS에서 검증했다. CAD 기준 파일의 출처를 확인하는 기능은 심볼릭 링크를 따르지 않고 파일을 여는 OS 기능을 사용한다. Windows에서는 이 기능과 과거 E1 연구 재현을 WSL의 Linux 파일시스템에서 실행한다.
 
+## M2 BODY
+
+세로로 촬영한 M2 나사 사진에서 v2.6과 v2.7의 투표수와 경고 여부를 비교한다. v2.6은 외곽선과 중앙부의 명암 변화를 측정한다. v2.7은 고정구를 기준으로 기울기를 보정하고 나사산의 반복 간격, 홈, 머리와 몸통의 경계, 끝부분을 함께 측정한다. 각 모델의 결정 트리 160개 중 결함에 투표한 수를 표시한다. 투표 비율을 불량 확률로 해석하면 안 된다.
+
+### 준비와 사용
+
+[공개 M2 V2 데이터](https://doi.org/10.17632/2y6mcsyrpy.2)를 저장소 밖에 풀고 `BODY`를 `Train`과 `Test`가 있는 폴더로 지정한다. 저장소 루트에서 실행한다.
+
+```sh
+npm run setup:studio
+export BODY="/absolute/path/to/BODY"
+npm run vision:m2:prepare -- "$BODY" --workers 4
+npm run vision:m2:verify -- "$BODY"
+npm run serve
+```
+
+1. **이미지 검사 → 새 케이스**에서 부품 ID와 설계 개정을 입력한다. M2 카메라는 독립 검사 건에서 사용한다. 브래킷 CAD 기준 뷰에는 적용하지 않는다.
+2. **M2 나사 비교 → M2 BMP 가져오기**로 원본 사진 한 장을 선택한다. 브라우저에서 1024 × 1280, 24비트 BMP를 무손실 PNG로 바꾼다. 등록된 검사 사진을 선택해도 된다. 원본과 같은 카메라 및 배치인지 직접 확인한다.
+3. **선택 사진으로 M2 비교**를 누른다. v2.6은 96표, v2.7은 89표를 **초과**할 때 경고한다. v2.6에서 측정할 수 없으면 보류하고, v2.7만 측정에 실패하면 v2.6 결과와 대체 사용 여부를 보여 준다. v2.6만 경고하면 재검토를 권한다.
+4. **검토 의견 기록**에서 검토자, 사진 판정과 근거를 입력한 뒤 JSON을 내려받는다. 파일은 부품·개정·검사 건·이미지와 모델 해시를 담은 개인 검토 메모다. 사진이나 검사 건을 바꾸기 전에 저장한다. 비교와 메모는 기존 분석 이력, 증거 ZIP, 실측 증거와 제조 준비도에 반영되지 않는다.
+
+`prepare`는 Train의 RGB 해시와 분류를 확인하고 1,600장으로 학습한 뒤 400장으로 기준을 정한다. `verify`는 저장된 모델을 새로 읽어 Test 1,000장의 원본 픽셀·분류와 두 모델의 집계 결과를 확인한다. 모델은 `packages/vision-inspection/data/m2-v27.model`에 로컬로 생성된다. `MVS_DATA_DIR`를 쓰는 경우 준비·검증·서버에 같은 절대경로를 사용한다. 모델이 없거나 손상됐다면 로컬에서 다시 준비한다. 원본 데이터, 학습된 모델, 개인 메모는 Git에 올리지 않는다.
+
+### 재현 결과와 한계
+
+[Vision 원본 커밋](https://github.com/dooosp/manufacturing-vision-studio/commit/212fb28571e372ce5595ce7dfbb4132c1d99dd46)에서 [v2.6 기준](../packages/vision-inspection/docs/evaluation/results/vision-m2-v26.json)과 [v2.7 집계](../packages/vision-inspection/docs/evaluation/results/vision-m2.json)를 가져와 재현 결과와 대조했다.
+
+| 원본 사진 1,000장 | v2.6 | v2.7 |
+| --- | ---: | ---: |
+| 결함 500장 중 경고 | 295 | 357 |
+| 결함 사진 중 경고 없이 통과 | 204 | 142 |
+| 결함 사진 중 측정 보류 | 1 | 1 |
+| 정상 500장 중 오탐 | 24 | 8 |
+
+v2.7은 기존 미탐 76장을 새로 검출했고 기존 검출 14장을 놓쳤다. v2.6만 경고한 33장과 측정 보류 1장을 사람이 다시 본다고 가정하면 결함 128장에는 여전히 경고가 없다. [검토량 모의 계산](../packages/vision-inspection/docs/evaluation/results/review-risk.json)은 실제 검토자의 성공률이나 처리 시간을 측정하지 않는다.
+
+```sh
+mkdir -p tmp/codex
+npm run --silent vision:m2:study -- "$BODY" --workers 4 --extended > tmp/codex/m2-run.json
+shasum -a 256 tmp/codex/m2-run.json
+node packages/vision-inspection/docs/evaluation/results/review-risk.mjs
+```
+
+OpenCV 4.14.0과 NumPy 2.4.6에서 확장 실행 JSON의 SHA-256은 `da2db8272b992b79faa229c87ae3e98c28a4af26c21b2adec5ec376b816a54d1`이다. 원본과 18종 변형은 같은 사진을 재사용하며 기존 시험 오류가 모델 개선에 쓰였다. 데이터에는 사진별 정답만 있다. 결함 위치, 다른 촬영 환경의 성능, 현장 합격 판정은 검증하지 않았다.
+
 ## 기존 사례와 평가 결과
 
 새 Studio의 기본 저장 위치는 `packages/vision-inspection/data/`다. 다른 로컬 저장소를 사용하려면 Studio를 시작하기 전에 `MVS_DATA_DIR`를 그 디렉터리의 절대경로로 지정한다. SQLite, 원본 이미지와 ZIP은 로컬 데이터로 관리한다. 다른 컴퓨터로 옮길 때는 코드와 함께 데이터 복사본도 가져온다. [레지스트리 이전과 검증](../packages/vision-inspection/docs/local-registry-migration.md)

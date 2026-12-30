@@ -38,3 +38,6 @@ MVTec*/
 *.db
 *.db-*
 *.log
+
+# Camera models are generated locally from the external M2 Train split.
+m2-v27.model

@@ -1,6 +1,8 @@
 import { useState, type ChangeEvent } from "react";
 import type { Copy } from "../copy";
 import type { ImageArtifact, InspectionCase, Locale } from "../types";
+import type { M2Result } from "../m2";
+import { M2Comparison } from "./M2Comparison";
 import { PartPreview } from "./PartPreview";
 import { viewerCopy } from "./inspectionViewerCopy";
 import { StatusPill } from "./StatusPill";
@@ -14,6 +16,8 @@ interface InspectionWorkspaceProps {
   onAnalyze: () => Promise<void>;
   onUploadReference: (file: File) => Promise<void>;
   onUploadInspection: (file: File) => Promise<void>;
+  onImportM2: (file: File) => Promise<void>;
+  onCompareM2: (image: ImageArtifact) => Promise<M2Result | null>;
   selectedImageId?: string | null;
   onImageSelect?: (imageId: string) => void;
   locale?: Locale;
@@ -89,6 +93,8 @@ export function InspectionWorkspace({
   onAnalyze,
   onUploadReference,
   onUploadInspection,
+  onImportM2,
+  onCompareM2,
   selectedImageId,
   onImageSelect,
   locale = "en",
@@ -158,6 +164,10 @@ export function InspectionWorkspace({
           </button>
         </div>
       </div>
+
+      {!inspectionCase.cadReference && <M2Comparison key={inspectionCase.id}
+        image={inspectionImage} caseRevision={inspectionCase.case_revision} locale={locale} busy={busy}
+        onImport={onImportM2} onCompare={onCompareM2} />}
 
       <div className="comparison-toolbar">
         <div className="view-legend" aria-label={copy.imageComparison}>
