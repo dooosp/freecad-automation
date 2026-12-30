@@ -56,7 +56,7 @@ v2.7은 기존 미탐 76장을 새로 검출했고 기존 검출 14장을 놓쳤
 
 ```sh
 mkdir -p tmp/codex
-npm run --silent vision:m2:study -- "$BODY" --workers 4 --extended > tmp/codex/m2-run.json
+npm run vision:m2:study --silent -- "$BODY" --workers 4 --extended > tmp/codex/m2-run.json
 shasum -a 256 tmp/codex/m2-run.json
 node packages/vision-inspection/docs/evaluation/results/review-risk.mjs
 ```
