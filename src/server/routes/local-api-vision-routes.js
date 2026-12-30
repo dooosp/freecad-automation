@@ -19,7 +19,7 @@ const reads = [
   /^\/exports\/[A-Za-z0-9_-]+\.zip$/,
   new RegExp(`^/v1/e1/evaluation/assets/(?:mini|full)/${ID}/${ID}\\.png$`),
 ];
-const writes = new RegExp(`^/(?:demo|cases(?:/${ID}/(?:analyze|disposition|export))?)$`);
+const writes = new RegExp(`^/(?:demo|cases(?:/${ID}/(?:analyze|m2-compare|disposition|export))?)$`);
 const images = new RegExp(`^/cases/${ID}/(?:images|reference)$`);
 const imageRead = new RegExp(`^/images/${ID}$`);
 const jsonBytes = express.raw({ type: 'application/json', limit: JSON_LIMIT, inflate: false });

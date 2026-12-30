@@ -187,6 +187,7 @@ export interface E1EvaluationSnapshot {
 
 export interface ImageArtifact {
   id: string;
+  pixel_sha256?: string;
   filename: string;
   sha256: string;
   media_type: string;

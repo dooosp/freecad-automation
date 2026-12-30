@@ -13,9 +13,11 @@ import type {
   EvaluationVerdict,
   ExportResult,
   HealthStatus,
+  ImageArtifact,
   InspectionCase,
   VerificationResult,
 } from "./types";
+import { m2Request, validateM2 } from "./m2";
 import { identifier, inStudio, type StudioDesign } from "./studio";
 
 const API_ROOT = inStudio ? "/api/vision" : import.meta.env.VITE_API_ROOT ?? "/api";
@@ -52,6 +54,7 @@ function normalizeImage(value: unknown): InspectionCase["inspection_images"][num
     id,
     filename: asString(value.filename || source.original_filename || source.fixture_id || source.freecad_export_id, `${id}.png`),
     sha256: asString(value.sha256),
+    pixel_sha256: asString(value.pixel_sha256),
     media_type: asString(value.media_type, "image/png"),
     width: asNumber(value.width || value.width_px),
     height: asNumber(value.height || value.height_px),
@@ -1424,6 +1427,14 @@ export const api = {
       body,
       headers: revisionHeaders(caseRevision),
     }).then(() => fetchCase(caseId, design));
+  },
+
+  async compareM2(item: InspectionCase, image: ImageArtifact) {
+    const payload = await request<unknown>(`/cases/${encodeURIComponent(item.id)}/m2-compare`, {
+      method: "POST", headers: revisionHeaders(item.case_revision ?? 1),
+      body: JSON.stringify(m2Request(item, image)),
+    });
+    return validateM2(payload, item, image);
   },
 
   async analyze(caseId: string, caseRevision: number, imageId?: string, design?: StudioDesign | null) {

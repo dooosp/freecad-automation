@@ -303,3 +303,89 @@ test('a reviewed CAD revision retains its selected case, evidence, and independe
     assert.deepEqual(pageErrors, []);
   } finally { await page.close(); }
 });
+
+test('the 19 published M2 views reproduce the second-look simulation', async () => {
+  const results = join(pkg, 'docs/evaluation/results');
+  const replay = execFileSync(process.execPath, [join(results, 'review-risk.mjs')]);
+  assert.deepEqual(replay, await readFile(join(results, 'review-risk.json')));
+  const row = JSON.parse(replay).rows.find((item) => item.condition === 'original');
+  assert.deepEqual([row.review, row.remaining], [34, 128]);
+});
+
+test('M2 import preserves RGB and the comparison remains separate from CAD evidence', { timeout: 60_000 }, async () => {
+  const page = await browser.newPage({ locale: 'en-US' });
+  page.setDefaultTimeout(15_000);
+  try {
+    await page.goto(base + '/studio/vision/');
+    await page.getByRole('button', { name: 'New case' }).click();
+    await page.getByLabel('Part ID').fill('M2-test');
+    await page.getByLabel('Revision').fill('R2');
+    await page.getByRole('button', { name: 'Create case' }).click();
+    await expect(page.locator('#workspace-title')).toHaveText('M2-test');
+    await page.locator('.m2-panel > summary').click();
+
+    // Bottom-up BGR24 with asymmetrical corner pixels to catch flips and channel swaps.
+    const rgb = Buffer.alloc(1024 * 1280 * 3, 240);
+    const bmp = Buffer.alloc(54 + rgb.length, 0);
+    bmp.write('BM');
+    for (const [offset, value] of [[2, bmp.length], [10, 54], [14, 40], [18, 1024], [22, 1280]]) {
+      bmp.writeUInt32LE(value, offset);
+    }
+    bmp.writeUInt16LE(1, 26);
+    bmp.writeUInt16LE(24, 28);
+    bmp.fill(240, 54);
+    rgb.set([9, 37, 60], 0);
+    bmp.set([60, 37, 9], 54 + 1279 * 1024 * 3);
+    const input = page.getByLabel('Import M2 BMP');
+    await input.setInputFiles({ name: 'bad.bmp', mimeType: 'image/bmp', buffer: bmp.subarray(0, 54) });
+    await expect(page.getByRole('alert')).toContainText('M2 BODY');
+    await input.setInputFiles({ name: 'unknown.bmp', mimeType: 'image/bmp', buffer: bmp });
+    const run = page.getByRole('button', { name: 'Compare selected M2 photo' });
+    await expect(run).toBeEnabled({ timeout: 25_000 });
+    const caseId = new URL(page.url()).searchParams.get('case');
+    const path = base + '/api/vision/cases/' + caseId;
+    const snapshot = await (await fetch(path)).json();
+    assert.equal(snapshot.images.length, 1);
+    assert.equal(snapshot.images[0].pixel_sha256, sha(rgb));
+    assert.equal(snapshot.images[0].source.original_filename, 'm2-' + sha(bmp) + '.png');
+    await run.click();
+    await expect(page.getByRole('alert')).toContainText('M2_MODEL_UNAVAILABLE');
+
+    // Generate tiny synthetic forests inside the temporary registry only.
+    execFileSync('uv', ['run', '--project', pkg, '--locked', 'python', '-c',
+      'from test_m2_studio import save_model; from pathlib import Path; import os; save_model(Path(os.environ["MVS_DATA_DIR"]))'],
+    { cwd: join(pkg, 'tests') });
+    await run.click();
+    await expect(page.locator('.m2-result')).toContainText('decision withheld');
+    await page.getByRole('button', { name: '한국어' }).click();
+    await expect(page.locator('.m2-result')).toContainText('자동 판정 보류');
+    await page.locator('.m2-note > summary').click();
+    const save = page.getByRole('button', { name: '검토 메모 JSON 다운로드' });
+    await expect(save).toBeDisabled();
+    await page.getByLabel('M2 검토자').fill('synthetic-reviewer');
+    await page.getByRole('combobox', { name: '사진 판정', exact: true }).selectOption('needs_review');
+    await page.getByLabel('사진 판정 근거').fill('No shaft in this synthetic control.');
+    const [download] = await Promise.all([page.waitForEvent('download'), save.click()]);
+    const note = JSON.parse(await readFile(await download.path(), 'utf8'));
+    assert.equal(note.review.decision, 'needs_review');
+    assert.equal(note.review.reviewer, 'synthetic-reviewer');
+    assert.equal(note.comparison.protocol, 'm2-transfer-2.7.0');
+    assert.equal(note.comparison.case_id, caseId);
+    assert.equal(note.comparison.part_id, 'M2-test');
+    assert.equal(note.comparison.cad_revision, 'R2');
+    assert.equal(note.comparison.image_sha256, snapshot.images[0].sha256);
+    assert.equal(note.comparison.pixel_sha256, sha(rgb));
+    assert.equal(note.comparison.physical_evidence, false);
+    assert.equal(note.comparison.route, 'needs_review');
+    await page.route('**/m2-compare', (route) => route.fulfill({
+      json: { ...note.comparison, pixel_sha256: '0'.repeat(64) },
+    }));
+    await page.getByRole('button', { name: '선택 사진으로 M2 비교' }).click();
+    await expect(page.getByRole('alert')).toContainText('M2');
+    await expect(page.locator('.m2-result')).toHaveCount(0);
+    assert.deepEqual(await (await fetch(path)).json(), snapshot);
+    assert.equal((await fetch(path + '/m2-compare?model=external', { method: 'POST' })).status, 404);
+    await page.locator('.case-card').filter({ hasText: legacy.part_identity.part_id }).first().click();
+    await expect(page.locator('.m2-result')).toHaveCount(0);
+  } finally { await page.close(); }
+});

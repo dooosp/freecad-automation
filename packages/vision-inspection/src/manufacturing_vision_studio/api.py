@@ -85,6 +85,13 @@ class AnalyzeRequest(StrictModel):
     image_id: str | None = Field(default=None, min_length=1, max_length=128)
 
 
+class M2ComparisonRequest(StrictModel):
+    part_id: str = Field(pattern=IDENTIFIER_PATTERN.pattern)
+    cad_revision: str = Field(pattern=IDENTIFIER_PATTERN.pattern)
+    image_id: str = Field(pattern=IDENTIFIER_PATTERN.pattern)
+    image_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
 class DispositionRequest(StrictModel):
     analysis_id: str = Field(min_length=1, max_length=128)
     decision: Literal["accept", "reject", "needs_review", "model_error"]
@@ -350,6 +357,41 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
         del document
         return registry.get_case_detail(case_id)
+
+    @app.post("/api/cases/{case_id}/m2-compare")
+    def compare_m2(
+        case_id: DesignIdentifier,
+        body: M2ComparisonRequest,
+        if_match: Annotated[str | None, Header(alias="If-Match")] = None,
+    ) -> dict[str, Any]:
+        from .canonical import sha256_bytes
+        from .experimental import m2_studio
+
+        revision = _parse_if_match(if_match)
+        image = registry.inspection_for_preview(
+            case_id,
+            body.image_id,
+            expected_design=(body.part_id, body.cad_revision),
+            expected_case_revision=revision,
+            expected_sha256=body.image_sha256,
+        )
+        if (image.width, image.height) != (1024, 1280):
+            raise UnsafeInputError("Expected M2 BODY dimensions", code="IMAGE_DIMENSION_MISMATCH")
+        rgb = image.as_array()
+        if sha256_bytes(rgb.tobytes()) != image.pixel_sha256:
+            raise UnsafeInputError("Inspection pixels changed", code="HASH_MISMATCH")
+        models, digest = m2_studio.load(active_settings.data_dir)
+        return {
+            **body.model_dump(),
+            "case_id": case_id,
+            "case_revision": revision,
+            "pixel_sha256": image.pixel_sha256,
+            "protocol": m2_studio.PROTOCOL,
+            "configuration_sha256": digest,
+            "physical_evidence": False,
+            "requires_human_disposition": True,
+            **m2_studio.compare(rgb, models),
+        }
 
     @app.post("/api/cases/{case_id}/analyze")
     @app.post("/api/v1/cases/{case_id}/analyses", include_in_schema=False)

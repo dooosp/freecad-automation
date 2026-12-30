@@ -1,0 +1,111 @@
+{
+  "dataset": "Prastio & Indrawan (2026), M2 screw defect detection dataset, BODY, V2",
+  "doi": "https://doi.org/10.17632/2y6mcsyrpy.2",
+  "license": "CC BY 4.0",
+  "scope": "Separate supervised camera-specific experiment. No location annotations.",
+  "input_shape": [
+    1280,
+    1024,
+    3
+  ],
+  "direct_review_count": 1000,
+  "training_originals": 2000,
+  "unique_train": 2000,
+  "fit_groups": 1600,
+  "fit_usable": 1600,
+  "limit": 0.6,
+  "calibration": {
+    "tp": 173,
+    "fp": 2,
+    "tn": 198,
+    "fn": 27,
+    "review_ng": 0,
+    "review_ok": 0,
+    "automatic": 400,
+    "requested": 400
+  },
+  "unique_test": 1000,
+  "test_matching_train": 0,
+  "publisher_test": {
+    "tp": 295,
+    "fp": 24,
+    "tn": 476,
+    "fn": 204,
+    "review_ng": 1,
+    "review_ok": 0,
+    "automatic": 999,
+    "requested": 1000
+  },
+  "distinct_test": {
+    "tp": 295,
+    "fp": 24,
+    "tn": 476,
+    "fn": 204,
+    "review_ng": 1,
+    "review_ok": 0,
+    "automatic": 999,
+    "requested": 1000
+  },
+  "probes": {
+    "90": {
+      "tp": 297,
+      "fp": 26,
+      "tn": 474,
+      "fn": 202,
+      "review_ng": 1,
+      "review_ok": 0,
+      "automatic": 999,
+      "requested": 1000
+    },
+    "110": {
+      "tp": 275,
+      "fp": 10,
+      "tn": 490,
+      "fn": 224,
+      "review_ng": 1,
+      "review_ok": 0,
+      "automatic": 999,
+      "requested": 1000
+    },
+    "vignette": {
+      "tp": 295,
+      "fp": 24,
+      "tn": 476,
+      "fn": 204,
+      "review_ng": 1,
+      "review_ok": 0,
+      "automatic": 999,
+      "requested": 1000
+    },
+    "defocus_0.8": {
+      "tp": 285,
+      "fp": 18,
+      "tn": 482,
+      "fn": 214,
+      "review_ng": 1,
+      "review_ok": 0,
+      "automatic": 999,
+      "requested": 1000
+    },
+    "defocus_1.6": {
+      "tp": 326,
+      "fp": 23,
+      "tn": 477,
+      "fn": 173,
+      "review_ng": 1,
+      "review_ok": 0,
+      "automatic": 999,
+      "requested": 1000
+    },
+    "motion_5": {
+      "tp": 264,
+      "fp": 13,
+      "tn": 487,
+      "fn": 235,
+      "review_ng": 1,
+      "review_ok": 0,
+      "automatic": 999,
+      "requested": 1000
+    }
+  }
+}
